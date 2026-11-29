@@ -25,6 +25,7 @@ COMMANDS = {
     "match":       ("wcd_pipeline.stage6",      "Stage 6: per-page (6a-6c) and cross-page (6d) source matching for a domain"),
     "materialize": ("wcd_pipeline.stage7",      "Stage 7: global_sources, resolution, page summaries, scores (7a-7h) for a domain"),
     "revision-stats": ("wcd_pipeline.stage8",   "Stage 8: per-revision citation stats Parquet for a domain"),
+    "refresh":     ("wcd_pipeline.refresh",     "Incremental refresh from a RevisionChest sync directory: cut, Stages 0-8, publish"),
     "gate":        ("wcd_pipeline.gates",       "Run an inter-stage validation gate (0, 3, 4, 5, 6, 7, 8) for a domain"),
     "fixture-dump": ("wcd_pipeline.fixture_dump", "Filter XML history dumps down to a page list (fixture input for RevisionChest)"),
 }
