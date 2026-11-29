@@ -937,6 +937,19 @@ Step timings, against the base build's whole-wiki steps (`data/work/refresh.log`
 - **For a three-week backlog the change paths barely beat a rebuild.** The page set touched 44 % of the denorm rows, the page-set steps rewrite whole buckets, and 6d, 7a–7g, revision-stats and template_param_index cover the whole domain regardless.
 - **Only match 6a–6c was clearly faster:** 8.1 h against 25 h.
 
+**7a/7e/7f after the fix** (0d3c282, re-run over the refresh's own inputs on 2026-11-29, `measure-7aef.log`):
+
+| Step | Before the fix (s) | After (s) | Base build, empty table (s) |
+|---|---|---|---|
+| 7a | 21,776 | 2,368 (0 of 122,880,210 written) | 1,880 |
+| 7e | 9,569 | 1,124 (0 written) | 2,191 |
+| 7f | 15,836 | 2,342 (0 written) | 4,405 |
+| Together | 47,181 | 5,834 | 8,476 |
+
+- After the run, no global source had a NULL verdict or NULL counts.
+- This re-run had nothing to change. A real refresh writes its changed sources as well, a few million on this catch-up rather than 122.9M.
+- With the fix, materialize would have taken about 54,700 s (15.2 h) instead of 96,092 s. The refresh's step time drops from about 66 h to about 54 h, against 67.5 h for the base build's whole-wiki steps.
+
 **Steady state.**
 - **Sync lag.** Between catching up and the outage (11-23 to 11-26, 1,686 polls), the distance from each poll to the newest change already recorded had a median of 304 s and a p90 of 317 s, which is the settle window. The p99 was 1,721 s and the maximum 3,113 s, during the refresh's heaviest I/O.
 - **Sync storage.** About 1.2 GB of bundles a day.
@@ -955,7 +968,6 @@ Step timings, against the base build's whole-wiki steps (`data/work/refresh.log`
 - revision-stats stays domain-wide.
 
 **Open.**
-- Re-timing of 7a/7e/7f with 0d3c282 over the refresh's own inputs: running at the time of writing.
 - **Whole-domain steps.**
   - 7b deletes and rewrites the domain's 335M resolution rows (2.1× the full build). 7c, 6d and revision-stats are whole-domain.
   - template_param_index's change path is 3.3× slower than its full rebuild.
