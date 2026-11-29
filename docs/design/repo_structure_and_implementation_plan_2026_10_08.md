@@ -889,3 +889,78 @@ The `dumpstatus.json` code, the sha1 checks and `scripts/revisionchest_dump_pipe
 - **Readers.** Nothing derives tombstones from `log_events` yet.
 - **Fixed after the live run.** The position recorded the pending Parquet file by a relative path, so a restart from another working directory would not have found it to remove it; it is recorded by its absolute path since internetarchive/RevisionChest#15.
 
+
+## 32. Bringing enwiki to the present: sync, incremental refresh and the benchmark (2026-11-29)
+
+**Why.** SCA-389: build enwiki from the 2026-11-01 MediaWiki Content File Export, bring it up to date with RevisionChest `sync`, and measure what that costs, to decide the sync mechanism (SCA-30) and where it runs (SCA-104). Everything ran on one VM: 40 cores, 94 GB of memory, a 3.9 TB data disk, Postgres 17.
+
+**What landed (branch `incremental-refresh`).** The refresh procedure in `proposed_incremental_refresh.md` and the runbook ("Incremental updates"):
+- `stage0-load --append`.
+- `dedup --previous`, which writes a change set; `load --changes`; `gate 3 --changes`; `parts --redo-from`.
+- `--pages-from` for denorm-export, ref-name-links, match 6a–6c and 7h. Pages citing a retyped citation are added to the page set.
+- `test_refresh_ci.py` checks that a refresh gives exactly the full build's output on the ci fixture; `test_refresh_load.py` covers the Stage 3 change paths on Postgres.
+
+Running it on enwiki found six problems, each fixed on the branch with a test that fails without the fix:
+
+| Problem | Effect on enwiki | Fix |
+|---|---|---|
+| The catch-up database predated the `log_events` table | stage0-load failed after 13,736 s, with pages and revisions already committed | 505622e checks for missing Stage-0 tables before loading; `init-db` adds them |
+| dedup's change set was one EXCEPT | out of memory on template_data (2.55B against 2.52B rows, 83 GB a side, 32 GB limit) after 12,017 s | 7ce616d: an EXCEPT per key partition, and a `.deduped-<table>` marker so a failed change set does not deduplicate again |
+| template_params read all new rows for each of 512 buckets | 28 buckets in 4.4 h, 376 GB of spill, about 66 h projected; stopped | e9041fb splits the new rows by page bucket once |
+| gate 3 `--changes` compared a text value with a `character(40)` column, over an unanalysed temp table | a merge join sorting 287M rows; still on its first query after 1,542 s; stopped | 3df57ec: temp tables use the column's type and are analysed |
+| parts `--redo-from` passed a `text[]` for that same column | a parallel scan of 91 GB per batch of 2,000, 18.5 h for half; stopped | f9949dc: `CAST(%s AS bpchar[])`, as the API does; 0.1 s a batch |
+| materialize 7a, 7e and 7f rewrote every global source | 126M dead tuples (138 GB) and those steps 4–11× slower than into an empty table | 0d3c282 writes only rows whose values change |
+
+**The catch-up.**
+- **Sync.** `RevisionChest sync --ongoing` started 2026-11-22 07:46Z from 2026-11-01T00:00Z, the export's cutoff, and was caught up at 22:12Z: 2,661,591 revisions in 14.4 h (about 185,000 an hour, 41× real time), in 34 GB of bundles by 11-29.
+- **Refresh.** The refresh applied that snapshot, 22 daily bundles. Its catch-up run started 11-22 22:15Z and finished 11-26 18:25Z with every gate passing.
+- **Changes.** 1.85M of 341M citation instances were new or changed, 1.64M normalized citations, 1.89M ncwr rows, 858K web resources and 20.5M template_data rows. The page set was 1,314,954 pages (0 retyped).
+
+Step timings, against the base build's whole-wiki steps (`data/work/refresh.log`, `whole.log`):
+
+| Step | Refresh (s) | Base build (s) | Notes |
+|---|---|---|---|
+| stage0-load | 13,736 failed + 519 | 8,042 | a full rebuild of `revisions/` from all metadata: `--append` landed after this run started, so it is not measured on enwiki |
+| extract | 22,318 | 149,783 (export to bundles, and Stage 1) | 22 daily bundles, `--jobs 16` |
+| dedup `--previous` | 12,017 failed + 1,907 | 8,020 | the resume ran only the change set: split 1,266 s, EXCEPT ~570 s |
+| load `--changes` | 30,968 stopped + 9,521 | 1,995 failed + 32,489 | Postgres upserts ~6,700 s at 750–840 rows/s; template_param_index ~6,900 s each time (2,092 s in the full build); template_params with the fix 3,259 s |
+| gate 3 | 1,542 stopped + 4,308 | 8,358 | |
+| parts | 68,806 stopped + 2,233 | 9,235 | new parts 1,855 s (1.62M citations → 1.68M parts); redo check 1,176 s (1.64M checked, 0 redone) |
+| denorm-export | 11,863 | 10,225 | 155.7M rows (44 %); repartition 10,945 s against 8,672 s |
+| ref-name-links | 10,523 | 7,567 | 46.8M links for the page set |
+| match 6a–6c | 29,111 | 84,063 failed + 955 + 4,942 | ~2,400 pages and ~260K parts a bucket; bucket 144 fit in 3 GB (4,049 s), so the 40 GB pass had nothing to do |
+| match 6d | 11,870 | 11,804 | whole domain: 132.8M merged → 122.9M global sources |
+| materialize | 96,092 | 45,963 | 7a 21,776 / 1,880; 7b 19,670 / 9,342; 7c 10,465 / 11,183; 7d 13,886 / 9,795; 7e 9,569 / 2,191; 7f 15,836 / 4,405; 7g 766 / 456; 7h 2,407 / 5,395 (refresh / base) |
+| revision-stats | 2,974 | 2,666 | 900.5M rows |
+
+- **Totals.** Wall time was 92 h, including the three stopped steps and the waits for fixes. Without the failed and stopped runs, the steps sum to about 66 h with 7a/7e/7f before their fix. The base build's whole-wiki steps took 67.5 h, plus 41.6 h to turn the export into bundles and extract them.
+- **For a three-week backlog the change paths barely beat a rebuild.** The page set touched 44 % of the denorm rows, the page-set steps rewrite whole buckets, and 6d, 7a–7g, revision-stats and template_param_index cover the whole domain regardless.
+- **Only match 6a–6c was clearly faster:** 8.1 h against 25 h.
+
+**Steady state.**
+- **Sync lag.** Between catching up and the outage (11-23 to 11-26, 1,686 polls), the distance from each poll to the newest change already recorded had a median of 304 s and a p90 of 317 s, which is the settle window. The p99 was 1,721 s and the maximum 3,113 s, during the refresh's heaviest I/O.
+- **Sync storage.** About 1.2 GB of bundles a day.
+- **Outage.** A forced IP rotation cut the network from about 11-26 18:30Z to 11-29 15:17Z. Each sync run retried for about 9 h and exited; the supervisor restarted it. On reconnection it resumed from its committed position (11-26T18:25:52Z), with no gap, and caught up at about 1.4 days of edits per 47 minutes.
+- **Fixed refresh cost.** A refresh's cost has a floor in the whole-domain steps: 6d (3.3 h), 7a–7g, revision-stats (50 min), template_param_index (~1.9 h) and gate 3 (1.2 h). That is more than 10 h before any page is processed. So the WCD's lag is the refresh interval plus about half a day today.
+- **Disk.** The database is 1.0 TB, the Parquet tier 220 GB, and a refresh's staging set 203 GB. The disk is half full.
+
+**Recommendations.**
+- **SCA-30, the sync mechanism.** Use RevisionChest `sync --ongoing` on `mwrecent` (§31) under a restarting supervisor. It caught up 25 days in 14 h, keeps within about 5 minutes of the wiki, and came through a three-day outage without a gap or a duplicate. Refresh from it weekly for now. Go to daily once the whole-domain steps are incremental (below): with the floor above, a daily refresh would spend half of each day refreshing.
+- **SCA-104, where it runs.** One VM of this size runs sync, refresh and serving. The peak needs were 32 GB for dedup and 40 GB for a full build's bucket 144, with 2.0 TB of the 3.9 TB disk still free. Serve from a second Parquet directory and swap it after each gated refresh, because a refresh rewrites partitions under a running API (runbook "Serving"). Cost here is in VM-hours: about 66 machine-hours for a three-week catch-up. The hourly price is not recorded here.
+
+**Decisions taken without asking.**
+- I wrote the `.deduped-template_data` marker by hand to resume the out-of-memory dedup. I checked first that the deduped file was complete: its footer gave 2,545,325,703 rows.
+- I edited the running `run_refresh.sh` only by appending and prefix-preserving changes, and resumed through `finish_*.sh` scripts.
+- The refresh ran with the fixes as they landed. 7a/7e/7f after 0d3c282 were re-timed over the same inputs once the refresh had finished (below).
+- revision-stats stays domain-wide.
+
+**Open.**
+- Re-timing of 7a/7e/7f with 0d3c282 over the refresh's own inputs: running at the time of writing.
+- **Whole-domain steps.**
+  - 7b deletes and rewrites the domain's 335M resolution rows (2.1× the full build). 7c, 6d and revision-stats are whole-domain.
+  - template_param_index's change path is 3.3× slower than its full rebuild.
+  - gate 3 `--changes` needs per-check timing.
+- **Page-set steps.** denorm-export and ref-name-links were slower for 44 % of the rows than the full build for all of them: the repartition rewrites every touched bucket.
+- **Upsert rate.** load's upserts run at 750–840 rows/s into the large indexes.
+- **Data model.** template_params joins every template_data row of a citation to every page citing it: `{{NRISref|version=2010a}}` alone is 47,125 rows × 36,010 pages, 1.70B of the full 6.47B rows.
+- **`stage0-load --append`** is untimed on enwiki.

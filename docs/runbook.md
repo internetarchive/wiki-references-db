@@ -450,6 +450,20 @@ uv run wcd revision-stats --domain D
   `$STAGING/deduped/` first; `parts --resume`, `match --force`,
   `materialize --force`), gives the same result.
 
+* Settings used on enwiki (plan §32): `DEDUP_MEMORY_LIMIT=32GB`;
+  `LOAD_MEMORY_LIMIT=8GB load --changes --jobs 16`; `DUCKDB_MEMORY_LIMIT=16GB`
+  for denorm-export and ref-name-links; `match --jobs 9` at `3GB` and 4 threads
+  a job (a page set keeps bucket 144 under 3 GB; the full build needed 40 GB for
+  it); 6d at 28 GB; materialize at 20 GB. A three-week catch-up took about the
+  same time as re-running the whole-wiki steps; the change paths pay off for
+  short intervals.
+* materialize's 7a, 7e and 7f write only the global sources whose values
+  change; before that, a refresh rewrote all of them three times and left
+  the table half dead tuples.
+* `sync` survives a network outage: each run retries with backoff (16
+  attempts, about 9 hours), exits, and the supervisor restarts it, from its
+  committed position. Nothing is skipped.
+
 `packages/pipeline/tests/test_refresh_ci.py` checks that this refresh gives
 exactly the full build's output on the ci fixture;
 `docs/design/proposed_incremental_refresh.md` has the design and what is left.
