@@ -107,19 +107,27 @@ def _batches(con, sql: str):
 def step_a(pg, con, domain: str, parquet_base: str) -> int:
     """Upsert the domain's global sources (~131M on enwiki: streamed from DuckDB in
     chunks, COPY + one INSERT … ON CONFLICT per chunk, in id order so the primary
-    key grows at its end)."""
+    key grows at its end). A source whose columns are unchanged is not written:
+    on a refresh most are, and rewriting all of them left ~122M dead tuples that
+    7e and 7f then had to step over (7a took 21,776 s on the enwiki refresh
+    against 1,880 s into the empty table). 7e and 7f recompute the counts and
+    scores of every source either way."""
     pattern = layout.partition_glob(parquet_base, MI + "global_sources_stage", domain)
     cols = ", ".join(_GS_COLS)
+    rest = _GS_COLS[1:]
     upsert = (f"INSERT INTO global_sources ({cols}) SELECT {cols} FROM gs_in "
               "ON CONFLICT (global_source_id) DO UPDATE SET "
-              + ", ".join(f"{c} = EXCLUDED.{c}" for c in _GS_COLS[1:])
-              + ", n_pages = NULL, n_total_citations = NULL, reliability_score = NULL, verdict = NULL")
-    n = 0
+              + ", ".join(f"{c} = EXCLUDED.{c}" for c in rest)
+              + ", n_pages = NULL, n_total_citations = NULL, reliability_score = NULL, verdict = NULL"
+              + f" WHERE ({', '.join('global_sources.' + c for c in rest)})"
+              + f" IS DISTINCT FROM ({', '.join('EXCLUDED.' + c for c in rest)})")
+    n = written = 0
     with pg.cursor() as cur:
         for batch in _batches(con, f"SELECT {cols} FROM read_parquet('{pattern}') ORDER BY global_source_id"):
-            _copy_and_insert(cur, batch, "gs_in", _GS_DDL, list(_GS_COLS), upsert)
+            written += _copy_and_insert(cur, batch, "gs_in", _GS_DDL, list(_GS_COLS), upsert)
             pg.commit()
             n += batch.num_rows
+    log(f"7a: {written:,} of {n:,} sources new or changed")
     return n
 
 
@@ -188,15 +196,25 @@ def step_b(pg, con, domain: str, domain_id: int, parquet_base: str) -> int:
     finally:
         session.close()
         shutil.rmtree(split, ignore_errors=True)
+    # global sources that no resolution row refers to any more are removed at the end of 7d:
+    # until 7d replaces page_source_summary, its old rows can still refer to them
+    return n
+
+
+def _remove_unreferenced_global_sources(pg) -> int:
+    """Delete the global sources no ``citation_source_resolution`` or ``page_source_summary``
+    row refers to (sources a re-run of 6d dissolved or renamed)."""
     with pg.cursor() as cur:
-        # global sources no longer referenced by any resolution row
-        cur.execute("""DELETE FROM global_sources gs WHERE NOT EXISTS
-                       (SELECT 1 FROM citation_source_resolution r WHERE r.global_source_id = gs.global_source_id)""")
+        cur.execute("""DELETE FROM global_sources gs
+                       WHERE NOT EXISTS (SELECT 1 FROM citation_source_resolution r
+                                         WHERE r.global_source_id = gs.global_source_id)
+                         AND NOT EXISTS (SELECT 1 FROM page_source_summary p
+                                         WHERE p.global_source_id = gs.global_source_id)""")
         orphans = cur.rowcount
     pg.commit()
     if orphans:
-        log(f"7b: removed {orphans} unreferenced global_sources")
-    return n
+        log(f"7d: removed {orphans} unreferenced global_sources")
+    return orphans
 
 
 # ---------------------------------------------------------------------------
@@ -330,6 +348,7 @@ def step_d(pg, con, domain: str, domain_id: int, parquet_base: str, force: bool)
     finally:
         session.close()
     shutil.rmtree(scratch)
+    _remove_unreferenced_global_sources(pg)
     return total
 
 
@@ -342,7 +361,9 @@ def step_e(pg) -> int:
     Sort-based: the planner takes the ~121M groups on enwiki for ~16M and
     hash-aggregates and hash-joins them in work_mem, which spilled for over an
     hour without writing a row; sorted, the groups merge-join global_sources
-    through its primary key (7a loads the table in key order)."""
+    through its primary key (7a loads the table in key order). Only sources
+    whose counts differ are written, so a refresh does not rewrite the table;
+    returns how many were."""
     with pg.cursor() as cur:
         cur.execute(f"SET LOCAL work_mem = '{STAGE7_WORK_MEM}'")
         cur.execute("SET LOCAL enable_hashagg = off")
@@ -352,7 +373,8 @@ def step_e(pg) -> int:
             SET n_pages = sub.n_pages, n_total_citations = sub.n_total_citations
             FROM (SELECT global_source_id, count(*) AS n_pages, sum(n_citations) AS n_total_citations
                   FROM page_source_summary GROUP BY global_source_id) sub
-            WHERE gs.global_source_id = sub.global_source_id""")
+            WHERE gs.global_source_id = sub.global_source_id
+              AND (gs.n_pages, gs.n_total_citations) IS DISTINCT FROM (sub.n_pages, sub.n_total_citations)""")
         n = cur.rowcount
     pg.commit()
     return n
@@ -399,6 +421,7 @@ FROM (
 _SCORE_UPDATE_SQL = """
 UPDATE global_sources g SET reliability_score = s.score, verdict = s.verdict
 FROM score_s s WHERE g.global_source_id = s.global_source_id
+  AND (g.reliability_score, g.verdict) IS DISTINCT FROM (s.score, s.verdict)
 """
 
 
@@ -409,7 +432,8 @@ def step_f(pg, dsn: str) -> int:
     (on enwiki ~122M sources; a server cursor, a LATERAL lookup and a Python
     call per source would take hours): the canonical part per sha1 and the
     scores go into analyzed temp tables, and the scores merge-join
-    global_sources in key order, as 7e's counts do."""
+    global_sources in key order, as 7e's counts do. Only sources whose score
+    or verdict differ are written; returns how many were."""
     with pg.cursor() as cur:
         cur.execute(f"SET LOCAL work_mem = '{STAGE7_WORK_MEM}'")
         cur.execute(_SCORE_CANON_SQL)
@@ -495,12 +519,13 @@ def step_g(pg, con, parquet_base: str) -> int:
 _CACHE_REV_SQL = """
 SELECT page_id, count(*) AS revision_count, min(revision_timestamp) AS first_ts, max(revision_timestamp) AS latest_ts,
        arg_max(revision_id, (revision_timestamp, revision_id)) AS latest_rev_id
-FROM revisions GROUP BY page_id ORDER BY page_id
+FROM revisions {pages} GROUP BY page_id ORDER BY page_id
 """
 # one row per citation instance at the page's latest revision, with its first part's fields
 _CACHE_CIT_SQL = """
 WITH latest AS (
-    SELECT page_id, arg_max(revision_id, (revision_timestamp, revision_id)) AS latest_rev_id FROM revisions GROUP BY page_id
+    SELECT page_id, arg_max(revision_id, (revision_timestamp, revision_id)) AS latest_rev_id FROM revisions {pages}
+    GROUP BY page_id
 )
 SELECT dn.page_id, dn.citation_instance_id, dn.citation_type, dn.template_name, dn.template_subtype, dn.norm_subtype,
        dn.extracted_isbn, dn.extracted_doi, dn.extracted_pmid, dn.extracted_pmc, dn.extracted_url
@@ -513,7 +538,8 @@ ORDER BY dn.page_id, dn.citation_instance_id
 # template names of every part of those instances (a bullet block counts each template once per instance)
 _CACHE_TPL_SQL = """
 WITH latest AS (
-    SELECT page_id, arg_max(revision_id, (revision_timestamp, revision_id)) AS latest_rev_id FROM revisions GROUP BY page_id
+    SELECT page_id, arg_max(revision_id, (revision_timestamp, revision_id)) AS latest_rev_id FROM revisions {pages}
+    GROUP BY page_id
 )
 SELECT dn.page_id, dn.template_name, count(DISTINCT dn.citation_instance_id) AS n
 FROM citation_instances_denorm dn
@@ -524,17 +550,23 @@ GROUP BY dn.page_id, dn.template_name
 ORDER BY dn.page_id, n DESC, dn.template_name
 """
 
+# with a page set: its pages, from a DuckDB table of them (every query reads pages through these)
+_CACHE_PAGES = "WHERE page_id IN (SELECT page_id FROM refresh_pages)"
 
-def build_cache_rows(con, domain_id: int) -> list[tuple]:
-    revs = con.execute(_CACHE_REV_SQL).fetchall()
+
+def build_cache_rows(con, domain_id: int, pages: bool = False) -> list[tuple]:
+    """The cache rows of the bound bucket's pages, or with ``pages`` only of those in the
+    DuckDB table ``refresh_pages``."""
+    f = _CACHE_PAGES if pages else ""
+    revs = con.execute(_CACHE_REV_SQL.format(pages=f)).fetchall()
     cits: dict[int, list[dict]] = {}
-    for page_id, inst, ctype, tname, tsub, nsub, isbn, doi, pmid, pmc, url in con.execute(_CACHE_CIT_SQL).fetchall():
+    for page_id, inst, ctype, tname, tsub, nsub, isbn, doi, pmid, pmc, url in con.execute(_CACHE_CIT_SQL.format(pages=f)).fetchall():
         cits.setdefault(page_id, []).append({
             "citation_type": ctype, "template_name": tname, "template_subtype": tsub, "norm_subtype": nsub,
             "extracted_isbn": isbn, "extracted_doi": doi, "extracted_pmid": pmid, "extracted_pmc": pmc, "extracted_url": url,
         })
     tpls: dict[int, list[dict]] = {}
-    for page_id, tname, n in con.execute(_CACHE_TPL_SQL).fetchall():
+    for page_id, tname, n in con.execute(_CACHE_TPL_SQL.format(pages=f)).fetchall():
         if len(tpls.setdefault(page_id, [])) < TOP_TEMPLATE_LIMIT:
             tpls[page_id].append({"template_name": tname, "count": int(n)})
     out = []
@@ -558,26 +590,37 @@ _CACHE_DDL = ("page_id integer, revision_count integer, first_revision_ts timest
               "source_profile jsonb")
 
 
-def step_h(pg, con, domain: str, domain_id: int, parquet_base: str, force: bool) -> int:
-    ck = Checkpoint(parquet_base, "7h", domain)
+def step_h(pg, con, domain: str, domain_id: int, parquet_base: str, force: bool,
+           pages: list[int] | None = None) -> int:
+    """The domain's page_summary_cache, or with ``pages`` (a refresh's page set) the rows of
+    those pages only, each computed exactly as the full step computes it."""
+    ck = Checkpoint(parquet_base, "7h-pages" if pages is not None else "7h", domain)
     if force:
         ck.clear()
-    buckets = layout.list_buckets(parquet_base, "revisions", domain)
-    if not ck.done:
-        with pg.cursor() as cur:
-            cur.execute("DELETE FROM page_summary_cache WHERE domain_id = %s", (domain_id,))
-        pg.commit()
+    if pages is not None:
+        from .pages import by_bucket
+        page_buckets = by_bucket(pages)
+        buckets = sorted(page_buckets)
+    else:
+        buckets = layout.list_buckets(parquet_base, "revisions", domain)
+        if not ck.done:
+            with pg.cursor() as cur:
+                cur.execute("DELETE FROM page_summary_cache WHERE domain_id = %s", (domain_id,))
+            pg.commit()
     total = 0
     for i, b in enumerate(buckets, 1):
         if b in ck.done:
             continue
         bind_bucket_views(con, parquet_base, domain, b, ("revisions", "citation_history", "citation_instances_denorm"))
-        rows = build_cache_rows(con, domain_id)
+        if pages is not None:
+            con.execute("CREATE OR REPLACE TEMP TABLE refresh_pages AS SELECT unnest(?::BIGINT[]) AS page_id",
+                        [page_buckets[b]])
+        rows = build_cache_rows(con, domain_id, pages=pages is not None)
         with pg.cursor() as cur:
             # by page ids (the primary key leads with domain_id, page_id); a
             # page_id % 512 filter scanned the whole table once per bucket
             cur.execute("DELETE FROM page_summary_cache WHERE domain_id = %s AND page_id = ANY(%s)",
-                        (domain_id, [r[1] for r in rows]))
+                        (domain_id, page_buckets[b] if pages is not None else [r[1] for r in rows]))
             if rows:
                 cols = list(zip(*rows))
                 table = pa.table({
@@ -661,7 +704,8 @@ def gate(pg, con, domain: str, domain_id: int, parquet_base: str) -> list[str]:
     return f
 
 
-def run(dsn: str, domain: str, parquet_base: str, steps=STEPS, force: bool = False) -> dict:
+def run(dsn: str, domain: str, parquet_base: str, steps=STEPS, force: bool = False,
+        pages: list[int] | None = None) -> dict:
     pg = psycopg2.connect(dsn)
     con = duckdb_connect()
     counts = {}
@@ -684,7 +728,7 @@ def run(dsn: str, domain: str, parquet_base: str, steps=STEPS, force: bool = Fal
             elif s == "g":
                 counts["7g global_source_scores"] = step_g(pg, con, parquet_base)
             elif s == "h":
-                counts["7h page_summary_cache"] = step_h(pg, con, domain, domain_id, parquet_base, force)
+                counts["7h page_summary_cache"] = step_h(pg, con, domain, domain_id, parquet_base, force, pages)
             else:
                 raise ValueError(s)
             log(f"7{s}: {list(counts.values())[-1]} rows in {time.time() - t0:.1f}s")
@@ -704,6 +748,10 @@ def main(argv=None) -> int:
     ap.add_argument("--steps", default=",".join(STEPS), help="comma-separated subset of a,b,c,d,e,f,g,h (default: all, in order)")
     ap.add_argument("--force", action="store_true", help="ignore 7d/7h bucket checkpoints")
     ap.add_argument("--no-gate", action="store_true")
+    ap.add_argument("--pages-from", metavar="PARQUET", action="append",
+                    help="7h for these pages only (the distinct page_id of a Parquet file or directory, such as a "
+                         "refresh's RevisionChest metadata; repeatable, the sets are united), replacing their rows; "
+                         "7a-7g still cover the domain")
     args = ap.parse_args(argv)
     if not args.parquet_dir:
         ap.error("--parquet-dir (or PARQUET_DIR) is required")
@@ -711,8 +759,13 @@ def main(argv=None) -> int:
     bad = [s for s in steps if s not in STEPS]
     if bad:
         ap.error(f"unknown step(s) {bad}")
+    pages = None
+    if args.pages_from:
+        from .pages import read_page_set
+        pages = read_page_set(args.pages_from)
+        log(f"7h for {len(pages):,} page(s) from {', '.join(args.pages_from)}")
     dsn = psycopg_dsn()
-    counts = run(dsn, args.domain, args.parquet_dir, steps, args.force)
+    counts = run(dsn, args.domain, args.parquet_dir, steps, args.force, pages)
     log(f"done: {counts}")
     if not args.no_gate and steps == list(STEPS):
         pg = psycopg2.connect(dsn)

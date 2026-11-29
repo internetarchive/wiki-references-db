@@ -332,7 +332,7 @@ runbook's `max_wal_size` or more, and watch `pg_stat_bgwriter.checkpoints_req`.
 | `denorm-export` | `citation_instances_denorm/` | the domain's partitions | domain |
 | `ref-name-links` | `ref_name_links` table and Parquet | the domain | domain |
 | `match` | `matching_intermediate/*` (6d: `global_source_map/`, `global_sources_stage/` as several `data-NNNN.parquet`, and its saved unions in `_global_unions/`) | bucket directories with a `_SUCCESS` marker are skipped unless `--force`; `--buckets 3,17` selects; 6d always reruns, from the saved unions with `--reuse-unions` (only when 6a–6c are unchanged) | bucket (6a–6c), domain (6d) |
-| `materialize` | `global_sources`, `citation_source_resolution`, resolved `citation_instances_denorm/`, `page_source_summary`, counts, scores, `global_source_scores/`, `page_summary_cache` | the domain, step by step; 7d keeps each bucket's summary rows in `$PARQUET_DIR/_scratch/7d/` (a bucket with its file is skipped; the load into Postgres reruns whole; the scratch is removed when 7d is done), 7h checkpoints per bucket under `$PARQUET_DIR/_checkpoints/`; `--steps a,b` selects; `--force` ignores both | domain |
+| `materialize` | `global_sources`, `citation_source_resolution`, resolved `citation_instances_denorm/`, `page_source_summary`, counts, scores, `global_source_scores/`, `page_summary_cache` | the domain, step by step; 7d keeps each bucket's summary rows in `$PARQUET_DIR/_scratch/7d/` (a bucket with its file is skipped; the load into Postgres reruns whole; the scratch is removed when 7d is done), 7h checkpoints per bucket under `$PARQUET_DIR/_checkpoints/`; 7d ends by deleting the global sources no resolution or summary row refers to any more; `--steps a,b` selects; `--force` ignores both | domain |
 | `revision-stats` | `page_revision_stats/` | bucket directories | bucket |
 
 Rules of thumb:
@@ -404,12 +404,69 @@ whatever their job count or file layout (all but the file count).
 ## Incremental updates (RevisionChest `sync`)
 
 `RevisionChest sync` appends recent changes to daily bundles and writes a
-metadata file per run into the `--parquet` directory. Treat each day's bundle
-as a new shard: `stage0-load` on the metadata *directory* (every revision
-once, overlapping batches included), `extract` on the new bundle, then the
-domain re-run from `dedup` onward. Incremental matching (re-running only the
-buckets a new bundle touched) is designed but not built; a full domain re-run
-of Stages 4–8 is the current refresh.
+metadata file per run into the `--parquet` directory. A refresh applies one
+such batch (the new bundles, `$NEW`, and their metadata file, `$META_NEW`,
+which is also the list of pages they touch) to a built domain:
+
+```
+uv run wcd init-db                                          # tables added since the build (creates only missing ones)
+uv run wcd stage0-load --domain D --metadata $META_NEW --append   # adds its revisions to revisions/
+uv run wcd extract-all -d $NEW -o $STAGING_R --domain D     # a staging set of its own
+uv run wcd dedup -d $STAGING_R --previous $STAGING_PREV/deduped
+uv run wcd load -d $STAGING_R --changes
+uv run wcd gate 3 --domain D --changes $STAGING_R             # over what the refresh changed
+uv run wcd parts --domain D --resume --redo-from $STAGING_R/deduped/changes/normalized_citations.parquet
+uv run wcd denorm-export --domain D --pages-from $META_NEW --pages-from $RETYPED
+uv run wcd ref-name-links --domain D --pages-from $META_NEW --pages-from $RETYPED
+uv run wcd match --domain D --pages-from $META_NEW --pages-from $RETYPED   # 6a–6c for those pages, 6d for the domain
+uv run wcd materialize --domain D --force --pages-from $META_NEW --pages-from $RETYPED   # 7h for those pages
+uv run wcd revision-stats --domain D
+```
+
+* `stage0-load --append` upserts the new metadata into Postgres and adds its
+  revisions to each bucket of `revisions/` as `meta-<file>.parquet`, leaving
+  out revisions already there; without it, `revisions/` is rebuilt from
+  `--metadata`, which must then name all the domain's metadata.
+* `dedup --previous` merges the previous build's deduped set with the new
+  shards (the same rows as a dedup of every shard) and writes the rows new or
+  changed against it to `deduped/changes/`; `load --changes` loads only those,
+  and updates the template datasets for them. `$STAGING_R/deduped` is the
+  `--previous` of the next refresh; the old staging sets can then go. The
+  change set of a large table is an EXCEPT per key partition (both sides split
+  like the dedup, `DEDUP_ROWS_PER_PARTITION`; enwiki's template_data is 83 GB a
+  side), and a table whose change set failed is not deduplicated again on a
+  re-run (its `.deduped-<table>` marker).
+* `parts --redo-from` re-builds the parts of citations whose merged
+  `citation_type` changed, deleting their `citation_source_resolution` rows for
+  7b to write again.
+* `$RETYPED` is `$STAGING_R/deduped/changes/retyped_pages.parquet`, written by
+  `dedup --previous`: the pages citing a citation whose merged `citation_type`
+  changed. Their denorm rows change though no new revision touched them, so
+  every page-set step takes it along with `$META_NEW`.
+* `--pages-from` steps replace the rows of those pages and keep the rest.
+  6d and materialize's 7a–7g still cover the domain (7h takes the page set);
+  revision-stats does too, for now.
+* The old path, every step for the whole domain from `dedup` on (delete
+  `$STAGING/deduped/` first; `parts --resume`, `match --force`,
+  `materialize --force`), gives the same result.
+
+* Settings used on enwiki (plan §32): `DEDUP_MEMORY_LIMIT=32GB`;
+  `LOAD_MEMORY_LIMIT=8GB load --changes --jobs 16`; `DUCKDB_MEMORY_LIMIT=16GB`
+  for denorm-export and ref-name-links; `match --jobs 9` at `3GB` and 4 threads
+  a job (a page set keeps bucket 144 under 3 GB; the full build needed 40 GB for
+  it); 6d at 28 GB; materialize at 20 GB. A three-week catch-up took about the
+  same time as re-running the whole-wiki steps; the change paths pay off for
+  short intervals.
+* materialize's 7a, 7e and 7f write only the global sources whose values
+  change; before that, a refresh rewrote all of them three times and left
+  the table half dead tuples.
+* `sync` survives a network outage: each run retries with backoff (16
+  attempts, about 9 hours), exits, and the supervisor restarts it, from its
+  committed position. Nothing is skipped.
+
+`packages/pipeline/tests/test_refresh_ci.py` checks that this refresh gives
+exactly the full build's output on the ci fixture;
+`docs/design/proposed_incremental_refresh.md` has the design and what is left.
 
 ## Serving
 
