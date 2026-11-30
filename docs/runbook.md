@@ -526,7 +526,8 @@ the refresh writes. `scripts/serving/replica.sh`:
   data directory with `pg_basebackup -X stream -C -S wcd_replica -R`, copy the
   primary's settings that a standby must match (`max_connections`,
   `max_worker_processes`, …), and `GRANT EXECUTE ON FUNCTION
-  pg_wal_replay_pause(), pg_wal_replay_resume()` to the refresh's role. On the
+  pg_wal_replay_pause(), pg_wal_replay_resume()` to the refresh's role, on the
+  primary and in the WCD database (`pg_proc` is per database). On the
   primary, `wal_compression = lz4` and `max_slot_wal_keep_size` bound the WAL.
   The replica can move to its own VM unchanged (point `REPLICA_URL` at it).
 

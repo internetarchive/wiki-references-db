@@ -67,7 +67,7 @@ case "${1:-}" in
   publish)
     id=${REFRESH_ID:-$(date -u +%Y%m%dT%H%MZ)}
     new="$SERVING_DIR/parquet-$id"
-    prev=$(readlink -f "$SERVING_DIR/parquet" 2>/dev/null || true)
+    prev=$([ -d "$SERVING_DIR/parquet" ] && readlink -f "$SERVING_DIR/parquet" || true)
     log "copying $LIVE_PARQUET to $new${prev:+ (unchanged files linked to $prev)}"
     rsync -a --delete ${prev:+--link-dest="$prev"} "$LIVE_PARQUET/" "$new.partial/"
     mv "$new.partial" "$new"
