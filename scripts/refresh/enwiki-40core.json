@@ -1,0 +1,14 @@
+{
+  "_comment": "Per-step environment for `wcd refresh` on enwiki, 40 cores / 94 GB (plan §32). Steps not listed take the environment as it is.",
+  "stage0-load": {"STAGE0_MEMORY_LIMIT": "16GB"},
+  "dedup": {"DEDUP_MEMORY_LIMIT": "32GB"},
+  "load": {"LOAD_MEMORY_LIMIT": "8GB"},
+  "denorm-export": {"DUCKDB_MEMORY_LIMIT": "16GB"},
+  "ref-name-links": {"DUCKDB_MEMORY_LIMIT": "16GB"},
+  "parts": {"--jobs": 24},
+  "match": {"--jobs": 9, "DUCKDB_MEMORY_LIMIT": "3GB", "DUCKDB_THREADS": "4"},
+  "match-big": {"DUCKDB_MEMORY_LIMIT": "40GB", "DUCKDB_THREADS": "4"},
+  "match-global": {"DUCKDB_MEMORY_LIMIT": "28GB", "DUCKDB_THREADS": "8"},
+  "materialize": {"DUCKDB_MEMORY_LIMIT": "20GB", "DUCKDB_THREADS": "8"},
+  "revision-stats": {"--jobs": 6, "DUCKDB_MEMORY_LIMIT": "4GB", "DUCKDB_THREADS": "3"}
+}

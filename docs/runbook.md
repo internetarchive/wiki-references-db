@@ -26,6 +26,8 @@ repository root with `.env` filled in (`example.env`).
 | `REVISION_BUNDLES_DIR` | Stage 1 | the `.mwrev.zst` bundles, one directory per domain |
 | `WCD_WORK_DIR`, `DUMPS_MIRROR`, `REVISIONCHEST` | `wcd setup` | root of its run directories (`./wcd-work`); URL prefix of the content-history exports (dumps.wikimedia.org, or a mirror laid out like it); the RevisionChest binary (default: the repo's release build, else `PATH`) |
 | `WCD_RUN_ID` | Stage 6d | this build run's id (`[a-z0-9][a-z0-9_-]{0,39}`, e.g. `enwiki-20261101`); global source ids are written `<run id>.<hash>`. Unset: bare hashes, as the 2026-11 enwiki build. Set it for every new build so its ids cannot be confused with an earlier build's |
+| `REFRESH_*` | `scripts/refresh/run_weekly.sh` | the `wcd refresh` arguments: domain, sync directories, work directory, settings file, `--jobs`, hooks |
+| `SERVING_DIR`, `PRIMARY_URL`, `REPLICA_URL`, `SERVING_MIN_FREE_GB`, `API_SERVICE`, `API_HOST`, `API_PORT` | `scripts/serving/replica.sh` | serving snapshots and `api.env`; the primary and the replica; the free space below which a paused replica resumes; the systemd unit restarted to switch, and where it answers `/healthz` |
 | `API_*`, `WIKIPEDIA_API_*` | the API | CORS, default domain, pool size, User-Agent for title lookups; `API_LEGACY_TEMPLATE_IDS` (v1 template id table), `API_BASE_RUN_ID` (the run bare global source ids belong to), `API_DUCKDB_MEMORY_LIMIT` / `API_DUCKDB_THREADS` (per request: 1GB, 2) |
 
 Postgres 16 and Python ≥ 3.10 with `uv sync`; Rust ≥ 1.85 only to build
@@ -463,6 +465,71 @@ uv run wcd revision-stats --domain D
 * `sync` survives a network outage: each run retries with backoff (16
   attempts, about 9 hours), exits, and the supervisor restarts it, from its
   committed position. Nothing is skipped.
+
+### Weekly refresh: `wcd refresh`
+
+`wcd refresh` runs the sequence above from a snapshot of a `sync` directory to
+publication (`scripts/refresh/run_weekly.sh` reads its arguments from `.env`):
+
+```
+uv run wcd refresh --domain D --sync-dir $SYNC/recentchanges --sync-meta $SYNC/meta --work-dir $W \
+    --settings scripts/refresh/enwiki-40core.json \
+    --before 'scripts/serving/replica.sh pause' --publish 'scripts/serving/replica.sh publish' --prune
+# the first refresh after a build or catch-up also names what it was cut at:
+#   --previous-position <the position.json of that cut> --previous-deduped <its deduped set>
+```
+
+* **Cut.** Each bundle that grew is copied up to the compressed length in the
+  sync's `position.json` (a cycle still appending is left out), with the
+  metadata files finished since the previous cut. Do not cut by the `.len`
+  sidecars: they hold decompressed lengths.
+* **Resume.** A failed step stops the refresh; running the same command again
+  resumes there (`refreshes/<id>/state/steps/`). A failed publish is retried
+  alone.
+* **Hand-over.** `$W/last.json` names the last published refresh's position
+  and deduped set; `--prune` then deletes the staging set before it.
+* **Schedule.** A systemd timer runs `run_weekly.sh` weekly (unit below).
+  Nothing committed since the last refresh: it exits without doing anything.
+
+```
+# /etc/systemd/system/wcd-refresh.service           # /etc/systemd/system/wcd-refresh.timer
+[Service]                                            [Timer]
+Type=oneshot                                         OnCalendar=Sat *-*-* 22:00:00 UTC
+User=wcd                                             Persistent=true
+ExecStart=/app/wcd/scripts/refresh/run_weekly.sh     [Install]
+TimeoutStartSec=infinity                             WantedBy=timers.target
+```
+
+### Serving during a refresh: a paused replica
+
+The API reads a streaming replica (`17/replica`, port 5433), not the database
+the refresh writes. `scripts/serving/replica.sh`:
+
+* `pause` (the `--before` hook) pauses WAL replay. The public data stays as it
+  was, consistent, for the whole refresh. A guard resumes replay if free space
+  falls below `SERVING_MIN_FREE_GB`: the paused replica keeps every WAL file it
+  receives.
+* `publish` (the `--publish` hook):
+  1. copies the Parquet tier into `$SERVING_DIR/parquet-<id>`, hard-linking
+     unchanged files to the previous serving snapshot, never to the live tier,
+     which steps rewrite;
+  2. points the API at the primary, consistent once the refresh is done, with
+     the new snapshot;
+  3. resumes replay and waits until the replica has replayed the refresh;
+  4. points the API at the replica again.
+
+  The API is never between two states.
+* The API's unit reads `$SERVING_DIR/api.env` after `.env`
+  (`EnvironmentFile=-…/api.env`), so `DATABASE_URL` and `PARQUET_DIR` there
+  decide what it serves. A first `publish` sets it up.
+* Setting up the replica: `pg_createcluster 17 replica -p 5433`, replace its
+  data directory with `pg_basebackup -X stream -C -S wcd_replica -R`, copy the
+  primary's settings that a standby must match (`max_connections`,
+  `max_worker_processes`, …), and `GRANT EXECUTE ON FUNCTION
+  pg_wal_replay_pause(), pg_wal_replay_resume()` to the refresh's role, on the
+  primary and in the WCD database (`pg_proc` is per database). On the
+  primary, `wal_compression = lz4` and `max_slot_wal_keep_size` bound the WAL.
+  The replica can move to its own VM unchanged (point `REPLICA_URL` at it).
 
 `packages/pipeline/tests/test_refresh_ci.py` checks that this refresh gives
 exactly the full build's output on the ci fixture;
