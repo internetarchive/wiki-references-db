@@ -97,10 +97,14 @@ def cut(sync_dir: Path, sync_meta: Path, prev_position: dict, out: Path, domain:
     return summary
 
 
-def steps(domain: str, snap: Path, staging: Path, prev_deduped: str, parquet_dir: str, jobs: int):
-    """``(name, wcd argv, keep going on failure)`` in the runbook's refresh order."""
+def steps(domain: str, snap: Path, staging: Path, prev_deduped: str, parquet_dir: str, jobs: int,
+          rematch_all: bool = False):
+    """``(name, wcd argv, keep going on failure)`` in the runbook's refresh order. With
+    ``rematch_all`` (a matcher change), 6a-6c re-run every bucket and materialize every
+    page instead of the refresh's page set."""
     j, meta, s = str(jobs), str(snap / "meta"), str(staging)
     pages = ["--pages-from", meta, "--pages-from", f"{s}/deduped/changes/retyped_pages.parquet"]
+    matched = ["--force"] if rematch_all else pages
     return [
         ("init-db", ["init-db"], False),          # tables added since the build (creates only missing ones)
         ("stage0-load", ["stage0-load", "--domain", domain, "--metadata", meta, "--append",
@@ -116,10 +120,10 @@ def steps(domain: str, snap: Path, staging: Path, prev_deduped: str, parquet_dir
         ("ref-name-links", ["ref-name-links", "--domain", domain, *pages], False),
         # 6a-6c for the page set; a bucket that fails (out of memory) keeps no _SUCCESS
         # and match-big runs it alone, with that step's (larger) settings
-        ("match", ["match", "--domain", domain, "--jobs", j, "--skip-global", *pages], True),
+        ("match", ["match", "--domain", domain, "--jobs", j, "--skip-global", *matched], True),
         ("match-big", ["match", "--domain", domain, "--jobs", "1", "--skip-global"], False),
         ("match-global", ["match", "--domain", domain, "--jobs", "1"], False),
-        ("materialize", ["materialize", "--domain", domain, "--force", *pages], False),
+        ("materialize", ["materialize", "--domain", domain, "--force", *([] if rematch_all else pages)], False),
         ("revision-stats", ["revision-stats", "--domain", domain, "--jobs", j], False),
     ]
 
@@ -158,6 +162,13 @@ def run(args) -> int:
     for d in (state, logs):
         d.mkdir(parents=True, exist_ok=True)
     settings = json.loads(Path(args.settings).read_text()) if args.settings else {}
+    # --rematch-all belongs to the refresh it started: a resumed run keeps it
+    opts_file = rdir / "options.json"
+    opts = json.loads(opts_file.read_text()) if opts_file.exists() else {"rematch_all": bool(args.rematch_all)}
+    if not opts_file.exists():
+        opts_file.write_text(json.dumps(opts))
+    if opts["rematch_all"]:
+        log("re-matching every page (6a-6c and materialize over the whole domain)")
     env = {**os.environ, "PARQUET_DIR": args.parquet_dir, "STAGING_DIR": str(staging), "WCD_RUN_ID": args.run_id,
            "REFRESH_ID": rdir.name, "REFRESH_DIR": str(rdir)}
 
@@ -173,7 +184,8 @@ def run(args) -> int:
             return 0
         _done(state, "cut", time.time() - t)
 
-    for name, argv, keep in steps(args.domain, snap, staging, last["deduped"], args.parquet_dir, args.jobs):
+    for name, argv, keep in steps(args.domain, snap, staging, last["deduped"], args.parquet_dir, args.jobs,
+                                  opts["rematch_all"]):
         if name == "init-db" and args.before and not _marker(state, "before").exists():
             log(f"before: {args.before}")
             if _hook(args.before, env, logs / "before.log"):
@@ -239,6 +251,9 @@ def main(argv=None) -> int:
     ap.add_argument("--before", help="shell command run before the first database write")
     ap.add_argument("--publish", help="shell command run after every gate has passed")
     ap.add_argument("--prune", action="store_true", help="delete the previous refresh's staging set afterwards")
+    ap.add_argument("--rematch-all", action="store_true",
+                    help="after a matcher change: re-run 6a-6c and materialize for every page, not just the "
+                         "refresh's page set (kept when the refresh is resumed)")
     ap.add_argument("--previous-position", help="first refresh only: the position.json the build was cut at")
     ap.add_argument("--previous-deduped", help="first refresh only: the build's deduped staging set")
     args = ap.parse_args(argv)
