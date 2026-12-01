@@ -2,7 +2,7 @@
   "shard": "fixtures/shards/ci",
   "coverage": {
     "citation_instances": 8700,
-    "global_sources": 2486,
+    "global_sources": 2668,
     "global_sources_multi_page": 6,
     "named_ref_uses": 207324,
     "normalized_citations": 8160,
@@ -21,11 +21,11 @@
     "type:ref_tag": 957,
     "type:shorthand": 507,
     "type:template": 4685,
-    "verdict:high_confidence": 2133,
-    "verdict:likely_not_citation": 44,
-    "verdict:low_confidence": 82,
-    "verdict:medium_confidence": 15,
-    "verdict:questionable": 212
+    "verdict:high_confidence": 2247,
+    "verdict:likely_not_citation": 49,
+    "verdict:low_confidence": 112,
+    "verdict:medium_confidence": 24,
+    "verdict:questionable": 236
   },
   "snapshots": {
     "pg.citation_instances": {
@@ -90,7 +90,7 @@
       "stored": "full"
     },
     "pg.global_sources": {
-      "rows": 2486,
+      "rows": 2668,
       "columns": [
         "global_source_id",
         "match_type",
@@ -206,7 +206,7 @@
       "stored": "full"
     },
     "pg.page_source_summary": {
-      "rows": 2503,
+      "rows": 2686,
       "columns": [
         "domain_id__value",
         "page_id",
@@ -376,7 +376,7 @@
       "stored": "full"
     },
     "pq.global_source_scores": {
-      "rows": 2486,
+      "rows": 2668,
       "columns": [
         "global_source_id",
         "n_pages",
@@ -399,7 +399,7 @@
       "stored": "full"
     },
     "pq.matching_intermediate.global_source_map": {
-      "rows": 2503,
+      "rows": 2686,
       "columns": [
         "merged_source_id",
         "global_source_id",
@@ -410,7 +410,7 @@
       "stored": "full"
     },
     "pq.matching_intermediate.global_sources_stage": {
-      "rows": 2486,
+      "rows": 2668,
       "columns": [
         "global_source_id",
         "match_type",
@@ -447,7 +447,7 @@
       "stored": "full"
     },
     "pq.matching_intermediate.merged_sources": {
-      "rows": 2503,
+      "rows": 2686,
       "columns": [
         "merged_source_id",
         "page_id",
@@ -630,25 +630,25 @@
     }
   },
   "timings_seconds": {
-    "init-db --no-indexes": 0.03,
-    "stage0-load": 3.37,
-    "gate 0": 0.02,
-    "extract-all": 20.32,
-    "dedup": 0.05,
-    "load": 2.17,
-    "gate 3": 0.07,
-    "init-db --add-indexes": 0.03,
-    "parts": 1.17,
-    "gate 4": 0.01,
-    "denorm-export": 0.16,
-    "ref-name-links": 0.42,
-    "gate 5": 0.09,
-    "match": 2.81,
-    "gate 6": 0.05,
-    "materialize": 1.23,
-    "gate 7": 0.04,
-    "revision-stats": 0.57,
-    "gate 8": 0.01
+    "init-db --no-indexes": 0.32,
+    "stage0-load": 3.27,
+    "gate 0": 0.08,
+    "extract-all": 81.41,
+    "dedup": 0.23,
+    "load": 10.03,
+    "gate 3": 0.39,
+    "init-db --add-indexes": 3.8,
+    "parts": 3.94,
+    "gate 4": 0.07,
+    "denorm-export": 0.83,
+    "ref-name-links": 2.9,
+    "gate 5": 0.62,
+    "match": 9.89,
+    "gate 6": 0.21,
+    "materialize": 6.79,
+    "gate 7": 0.17,
+    "revision-stats": 1.23,
+    "gate 8": 0.05
   },
-  "recorded": "2026-11-20T05:19:05+00:00"
+  "recorded": "2026-12-01T00:47:01+00:00"
 }

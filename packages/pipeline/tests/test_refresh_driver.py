@@ -142,3 +142,34 @@ def test_prune_deletes_the_previous_refresh_staging(driver, monkeypatch):
     assert (r2 / "PUBLISHED").exists() and not (r1 / "staging").exists()
     assert (r2 / "snapshot" / "bundles" / D / "2026-11-23.mwrev.zst").read_bytes() == b"c" * 30 + b"PARTIAL"[:7]
     assert json.loads((tmp_path / "w" / "last.json").read_text())["id"] == "20261206T2105Z"
+
+
+def test_rematch_all_reruns_every_page_and_survives_a_resume(driver, monkeypatch):
+    tmp_path, calls, fail, base, first = driver
+    argvs = {}
+    inner = refresh.subprocess.call
+
+    def call(cmd, **kw):
+        if not isinstance(cmd, str):
+            argvs.setdefault(cmd[3], []).append(cmd[4:])
+        return inner(cmd, **kw)
+    monkeypatch.setattr(refresh.subprocess, "call", call)
+    fail["load"] = 1
+    assert refresh.main(first + ["--rematch-all"]) == 1
+    assert refresh.main(first) == 0                    # resumed without the flag: the refresh keeps it
+    match = argvs["match"][0]
+    assert "--force" in match and "--pages-from" not in match
+    assert "--pages-from" not in argvs["materialize"][0]
+    assert "--pages-from" in argvs["denorm-export"][0]  # the page-set steps before matching are unchanged
+
+
+def test_without_rematch_all_matching_follows_the_page_set(driver, monkeypatch):
+    tmp_path, calls, fail, base, first = driver
+    argvs = {}
+    inner = refresh.subprocess.call
+    monkeypatch.setattr(refresh.subprocess, "call",
+                        lambda cmd, **kw: (argvs.setdefault(cmd[3], []).append(cmd[4:]) if not isinstance(cmd, str)
+                                           else None) or inner(cmd, **kw))
+    assert refresh.main(first) == 0
+    assert "--pages-from" in argvs["match"][0] and "--force" not in argvs["match"][0]
+    assert "--pages-from" in argvs["materialize"][0]

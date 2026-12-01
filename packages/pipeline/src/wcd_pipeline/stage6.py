@@ -154,9 +154,11 @@ def match_one_page(page_df: pd.DataFrame, page_id: int) -> dict[str, pd.DataFram
         rt = sources.merge(canon, on="source_id", how="left")
         rt["norm_content"] = rt["content_sha1"].map(lambda s: rn_lookup.get(s, {}).get("norm_content"))
         rt["ref_title"] = rt["content_sha1"].map(lambda s: rn_lookup.get(s, {}).get("title"))
-        rt = rt[merge_types.RT_COLUMNS + _ADDED_IDS]
+        # the 6c year rule uses a ref's year only when the normalizer found it reliable
+        rt["year_reliable"] = rt["content_sha1"].map(lambda s: bool(rn_lookup.get(s, {}).get("year_reliable")))
+        rt = rt[merge_types.RT_COLUMNS + _ADDED_IDS + ["year_reliable"]]
     else:
-        rt = pd.DataFrame(columns=merge_types.RT_COLUMNS + _ADDED_IDS)
+        rt = pd.DataFrame(columns=merge_types.RT_COLUMNS + _ADDED_IDS + ["year_reliable"])
     if not tsources.empty:
         tm = tsources.copy()
         tm["author_key"] = tm["author_last"].map(lambda v: v.lower() if isinstance(v, str) else None)

@@ -42,6 +42,36 @@ Documented deviations from upstream logic:
      ref_tag source inside the loop. Constructing a pandas Series per (rt, tm)
      pair was ~56 % of Stage 6's time on enwiki (27 min for one of 512
      buckets). Results are unchanged; the goldens are unchanged.
+  4. merge_types.py `build_merged_sources`, Pass 3 (template title against an
+     unmatched ref): upstream scored the title with token_set_ratio, which is
+     100 whenever every word of the title occurs anywhere in the ref, at
+     thresholds of 65/60/50 against the whole text. On enwiki a template titled
+     with the article's subject ("Easter Island", "AC/DC", "World War II")
+     absorbed every ref mentioning it: of 30 sampled Pass-3 joins, about 25
+     were wrong (audit of 2026-11-30, implementation plan §33). wcd scores the
+     title as a phrase in the ref (policy.phrase_score: the whole title, nearly
+     verbatim, every distinctive word present) or, against the ref's extracted
+     title, with token_sort_ratio; a title-only match needs four distinctive
+     words (three when both sides have agreeing years); and two known authors,
+     reliable years more than two apart, or links to different websites veto
+     the join. Stage 6 passes the ref's year_reliable for the year rule.
+  5. Reference works. (a) An ISBN whose members carry two or more different
+     DOIs joins only its members without a DOI (match_reftag, match_template,
+     merge_types Pass 1, match_global hard_identifier_pass): ODNB entries,
+     chapters of an edited volume and Dictionary of Minor Planet Names entries
+     each have a DOI and share the work's ISBN, and became one source on
+     thousands of pages. (b) match_global's author+year pass does not join two
+     titles that each have a word the other lacks with no close spelling
+     ("Ablabera advena at Catalogue of Life" / "… amoena …", "Khoy County" /
+     "Maku County"). (c) The global source's canonical member is chosen by
+     identifier tier, then by how many members share its title, then by
+     citations (upstream: tier, citations), so a work cited on thousands of
+     pages is named by its usual title, not by one entry ("blink-182").
+  Deviations 4 and 5 are in wcd_semantic.policy and switch off with
+  policy.UPSTREAM (policy.upstream()); the golden tests run that way, since
+  their expected output is upstream's, and tests/test_policy.py covers the wcd
+  rules. wcd_pipeline.global_match (6d at scale) applies the same rules and is
+  held to match_global under both settings by test_global_match.
 
 Additions over upstream (all marked "ADDED (wcd)" in the source and covered
 by tests/test_additions.py; the golden comparison strips their output keys):

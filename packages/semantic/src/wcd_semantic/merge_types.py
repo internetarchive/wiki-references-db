@@ -19,6 +19,7 @@ import numpy as np
 import pandas as pd
 from rapidfuzz import fuzz, process
 
+from . import policy
 from .unionfind import UnionFind
 
 
@@ -106,6 +107,13 @@ def build_merged_sources(
     if rt.empty and tm.empty:
         return pd.DataFrame()
 
+    _dois = {}
+    for _prefix, _df in (('rt', rt), ('tm', tm)):
+        if not _df.empty and 'extracted_doi' in _df.columns:
+            for _sid, _doi in zip(_df['source_id'], _df['extracted_doi']):
+                _dois[f"{_prefix}:{_sid}"] = policy.ident(_doi)
+    _doi_of = _dois.get
+
     rt_keys = [f"rt:{s}" for s in rt['source_id']] if not rt.empty else []
     tm_keys = [f"tm:{s}" for s in tm['source_id']] if not tm.empty else []
     uf = UnionFind(rt_keys + tm_keys)
@@ -125,8 +133,14 @@ def build_merged_sources(
         tm_idx = _build_identifier_index(tm, 'tm', col)
         conf = CONFIDENCE[sig]
         for val in set(rt_idx) & set(tm_idx):
-            for rt_key in rt_idx[val]:
-                for tm_key in tm_idx[val]:
+            rt_members, tm_members = rt_idx[val], tm_idx[val]
+            if sig == 'isbn':
+                # DEVIATION (wcd, NOTICE 5): an ISBN shared by entries with their own DOIs
+                keep = set(policy.isbn_union_members(rt_members + tm_members, _doi_of))
+                rt_members = [k for k in rt_members if k in keep]
+                tm_members = [k for k in tm_members if k in keep]
+            for rt_key in rt_members:
+                for tm_key in tm_members:
                     uf.union(rt_key, tm_key, sig, conf)
 
     # Pass 2: author+year signal
@@ -214,12 +228,26 @@ def build_merged_sources(
             for _, tm_row in tm_with_titles.iterrows()
         ]
 
+        # DEVIATION (wcd, NOTICE 4): the years and the distinctive words the rules below need
+        rt_year = {
+            f"rt:{row['source_id']}": (row.get('year') if row.get('year_reliable', True) is not False else None)
+            for _, row in rt.iterrows()
+        }
+        tm_year = {f"tm:{r['source_id']}": r.get('year') for _, r in tm_with_titles.iterrows()}
+        tm_words = {f"tm:{r['source_id']}": len(policy.distinctive_words(r['title']))
+                    for _, r in tm_with_titles.iterrows()}
+        tm_fold = {k: policy.fold(t) for k, t, _ in tm_rows}
+        rt_url = {f"rt:{r['source_id']}": r.get('extracted_url') for _, r in rt.iterrows()}
+        tm_url = {f"tm:{r['source_id']}": r.get('extracted_url') for _, r in tm_with_titles.iterrows()}
+
         for rt_key in unmerged_rt:
             content = rt_content.get(rt_key, '').lower()
             s_author = rt_author.get(rt_key, '')
             s_title   = rt_title.get(rt_key, '')
             if not content:
                 continue
+            if not policy.UPSTREAM:
+                content_fold, s_title_fold = policy.fold(content), policy.fold(s_title)
 
             best_score = 0
             best_tm_key = None
@@ -229,7 +257,9 @@ def build_merged_sources(
 
                 # Title comparison: use extracted ref_title if available (title-to-title),
                 # otherwise fall back to norm_content (title-to-full-content)
-                if s_title:
+                if not policy.UPSTREAM:
+                    pass                     # scored below (DEVIATION, NOTICE 4)
+                elif s_title:
                     title_score = fuzz.token_set_ratio(t_title, s_title)
                     title_threshold_a = 80   # tighter for comparing clean title to clean title
                     title_threshold_b = 75   # tighter for author+title combined
@@ -242,9 +272,33 @@ def build_merged_sources(
         
                 author_score = (fuzz.ratio(s_author, t_author)
                                 if s_author and t_author else 0)
-        
+
+                # DEVIATION (wcd, NOTICE 4): token_set_ratio scores only the words the two
+                # sides share, so "Easter Island" scored 100 against every ref mentioning
+                # it. The whole title has to occur in the ref (title to title: the two
+                # titles have to agree both ways); a title with fewer than
+                # TITLE_ONLY_MIN_WORDS distinctive words (3 with agreeing years) needs the
+                # author to agree too;
+                # and two known, different authors, years or websites are different works.
+                title_only_ok = True
+                if not policy.UPSTREAM:
+                    if policy.conflicting_authors(s_author, t_author) or \
+                            policy.conflicting_years(rt_year.get(rt_key), tm_year.get(tm_key)) or \
+                            policy.conflicting_urls(rt_url.get(rt_key), tm_url.get(tm_key)):
+                        continue
+                    if s_title:
+                        title_score = fuzz.token_sort_ratio(tm_fold[tm_key], s_title_fold)
+                        title_threshold_a, title_threshold_b, title_threshold_c = policy.TITLE_TO_TITLE
+                    else:
+                        title_score = policy.phrase_score_folded(tm_fold[tm_key], content_fold)
+                        title_threshold_a, title_threshold_b, title_threshold_c = policy.TITLE_IN_TEXT
+                    title_only_ok = tm_words.get(tm_key, 0) >= (
+                        policy.TITLE_WITH_YEAR_MIN_WORDS
+                        if policy.agreeing_years(rt_year.get(rt_key), tm_year.get(tm_key))
+                        else policy.TITLE_ONLY_MIN_WORDS)
+
                 # Sub-pass A: title alone
-                if title_score >= title_threshold_a:
+                if title_only_ok and title_score >= title_threshold_a:
                     combined = title_score + (0.2 * author_score)
                     if combined > best_score:
                         best_score, best_tm_key = combined, tm_key

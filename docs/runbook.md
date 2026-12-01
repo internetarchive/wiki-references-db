@@ -488,6 +488,12 @@ uv run wcd refresh --domain D --sync-dir $SYNC/recentchanges --sync-meta $SYNC/m
   alone.
 * **Hand-over.** `$W/last.json` names the last published refresh's position
   and deduped set; `--prune` then deletes the staging set before it.
+* **After a matcher change.** `--rematch-all` (or `run_weekly.sh --rematch-all`)
+  re-runs 6a–6c for every bucket (`match --force`) and materializes every page,
+  instead of only the refresh's page set. This applies the new rules everywhere
+  in the same run as the refresh: about 25 h for 6a–6c and 15 h for
+  materialize on enwiki. The refresh records the option in
+  `refreshes/<id>/options.json`, so a resumed run keeps it.
 * **Schedule.** A systemd timer runs `run_weekly.sh` weekly (unit below).
   Nothing committed since the last refresh: it exits without doing anything.
 

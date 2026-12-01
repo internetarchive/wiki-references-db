@@ -976,3 +976,76 @@ Step timings, against the base build's whole-wiki steps (`data/work/refresh.log`
 - **Upsert rate.** load's upserts run at 750–840 rows/s into the large indexes.
 - **Data model.** template_params joins every template_data row of a citation to every page citing it: `{{NRISref|version=2010a}}` alone is 47,125 rows × 36,010 pages, 1.70B of the full 6.47B rows.
 - **`stage0-load --append`** is untimed on enwiki.
+
+## 33. Matching: generic titles and reference works (2026-12-01)
+
+**Why.** After cutover, the dashboard showed citations matched to sources they plainly do not cite (Easter Island, page 53418). An audit of that page and 50 long, citation-heavy enwiki articles looked for the pattern. It re-ran stages 6a–6c per page, logged every union with the pass that made it, and hand-judged random joins per pass.
+
+**What it found** (worst first):
+1. **6c pass 3 title magnets.** `token_set_ratio(template title, whole ref text)` scores 100 whenever every title word occurs anywhere in the text. A template titled like the article's subject ("Easter Island", "AC/DC", "World War II") absorbed every ref that mentions it: 5,229 joins on the 51 pages, about 25 of 30 sampled wrong. The merged source then carried the template's ISBN/DOI, and 6d spread the error across pages.
+2. **Reference works.**
+   - Entries of one work share its ISBN while each has its own DOI (ODNB, Who's Who, Dictionary of Minor Planet Names), so the ISBN joined thousands of different entries.
+   - Database entries cited with one author and year ("X at Catalogue of Life", OpenStreetMap counties, census maps) passed 6d's author+year title threshold on their shared boilerplate and chained into one source.
+   - Each such source was labelled by an arbitrary member: "blink-182" for the Encyclopedia of Popular Music.
+3. 6c `strong_author_fuzzy`: same author, different work (about 5 of 12 wrong).
+4. 6a `fuzzy_cluster` on long boilerplate that differs in one name or id.
+5. Minor issues: site-root URLs, junk URLs and DOIs, reused ref names.
+
+This section fixes 1 and 2. They are deviations 4 and 5 in `packages/semantic/NOTICE`, kept in `wcd_semantic.policy`. `policy.UPSTREAM = True` (or `with policy.upstream():`) restores the upstream behaviour.
+
+**What landed** (branch `matching-magnets`: 9552d8f, 3bae528, fec3ef8):
+- **6c pass 3.**
+  - A title is compared with a ref's extracted title by `token_sort_ratio`, or with its whole text by `phrase_score`: the title as a near-verbatim phrase (`partial_ratio`), with every distinctive word present.
+  - Thresholds: 85/80/70 title-to-title, 90/80/70 title-in-text, for sub-passes A/B/C.
+  - A title-only match needs at least 4 distinctive words, or 3 when the years agree.
+  - Vetoes: conflicting authors (ratio < 50), years more than 2 apart (only years Stage 4 marks reliable), and links to different registrable sites.
+- **ISBN containers.** An ISBN group carrying two or more distinct DOIs joins only its members without a DOI. This applies in 6a, 6b, 6c pass 1 and 6d, in both the vendored code and the scaled `global_match.py`.
+- **6d author+year.** `distinct_entries` vetoes a fuzzy join when each title has a word the other lacks with no close spelling (ratio < 80): "Ablabera advena" / "Ablabera amoena", "Khoy County" / "Maku County", "Volume 2" / "Volume 3".
+- **Labels.** The canonical member is ranked by (identifier tier, members sharing its title, citations), instead of (tier, citations).
+- **Saved unions.** `global_match.py` records the rule set (`wcd-2026-12` or `upstream`) in the saved unions' `meta.json`, and refuses to reuse unions made under the other rules.
+- **Rematch.** `wcd refresh --rematch-all` runs match `--force` and materialize over every page, so a matcher change reaches pages the refresh did not touch. The choice is kept in the run's `options.json`, so a resume keeps it.
+
+**Verification.**
+- **Tests.**
+  - 18 tests in `packages/semantic/tests/test_policy.py` cover each rule and veto, the ISBN rule per stage, and the named cases. Mutating each threshold or veto fails at least one of them.
+  - `test_global_match.py` runs parity under both rule sets.
+  - The synthetic goldens run under `policy.upstream()` and are unchanged.
+  - The ci fixture goldens were re-recorded. 6a and 6b outputs are unchanged. 107 merged sources split into 290. Global sources went from 2,486 to 2,668, and verdicts from high 2,133 / questionable 212 / low 82 / likely_not 44 / medium 15 to 2,247 / 236 / 112 / 49 / 24.
+- **The 51 pages, 6c pass 3 joins: 5,229 → 1,014.**
+  - title_fuzzy: 4,799 → 694.
+  - strong_author: 385 → 285.
+  - author_title: 45 → 35.
+  - About 25–27 of 30 sampled kept joins are right, against about 5 of 30 before. About 36 of 40 sampled removed joins were wrong.
+  - Stage 6 on the heaviest pages is about 10 % slower (178 s against 161 s).
+- **Whole-wiki 6d, new rules over the current per-page merges** (`data/work/eval6d`; 6a–6c are not re-run, so the pass-3 fix is not in these numbers):
+
+| | Production | New rules |
+|---|---|---|
+| Global sources | 122,880,210 | 123,092,022 |
+| ISBN unions | 3,435,524 | 3,372,364 |
+| author+year fuzzy unions | 146,678,579 | 109,438,432 |
+| 6d time | — | 11,788 s |
+
+| Case | Sources before → after | Largest before → after (pages) |
+|---|---|---|
+| ODNB (ISBN 9780198614128) | 10,869 → 12,623 | 3,468 → 352 |
+| Catalogue of Life (Schoolmeesters 2025) | 891 → 6,132 | 6,396 → 168 |
+| OpenStreetMap 2023 | 5,209 → 8,035 | 2,198 → 12 |
+| 2020 census school-district maps | 4 → 356 | 2,321 → 75 |
+| Dictionary of Minor Planet Names | 47 → 1,843 | 2,404 → 357 |
+| Larkin, Encyclopedia of Popular Music | 1 → 1 | 2,133 → 2,133, now labelled "The Encyclopedia of Popular Music", not "blink-182" |
+
+The other hard-identifier unions (DOI, PMID, PMC, arXiv, Wikidata) are identical. The 25 largest sources are otherwise the same real works, several now with their proper title ("World Spider Catalog", "A Field Guide to the Beetles of North America").
+
+**Decisions taken without asking.**
+- The rules live in one ADDED module (`policy.py`), switched by `UPSTREAM`. The vendored matchers call it at the points they change, rather than being rewritten.
+- The synthetic goldens keep testing the upstream rules. The ci goldens were re-recorded under the new ones.
+- Larkin's Encyclopedia of Popular Music stays one source: its entries have no DOIs and the ISBN names the work cited. Only its label changed.
+- A 3-word title is allowed when the years agree, to keep short dated titles. A few right joins are still lost: "Mallett and Shaw, The Italian Wars" (no year on the ref), the Serbian constitution, and Andrews 2004 (through a 6b mis-cluster).
+
+**Open.**
+- **Applying it.** The rules reach the served data only through a re-match: the first weekly refresh after the merge should run with `--rematch-all` (about 45 h).
+- **Song covers.** Covers of one song on the same site (YouTube, Bandcamp) still join on the title.
+- **6a fuzzy boilerplate** (finding 4) and `strong_author_fuzzy` (finding 3) are unchanged.
+- **Container entries without DOIs**, such as Oxford Companion entries cited by ISBN alone, still join.
+- **6b template mis-clusters.** Some remain (Andrews 2004).

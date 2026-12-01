@@ -94,11 +94,18 @@ Signals kept: doi / isbn / pmid (+ pmc / arxiv / wikidata_qid) / ref_name / url 
 
 Signals kept: doi 1.00 / isbn .95 / pmid .95 (+ pmc / arxiv / wikidata_qid .95) / url .85 / author_year .65, plus UVA's three-pass fuzzy title bridge. Merged sources get `source_type = 'both'`.
 
+**Deviation (2026-12-01, `packages/semantic/NOTICE` 4):** UVA's fuzzy title bridge scored the template title with `token_set_ratio` against the ref's whole text, which is 100 whenever the title's words occur anywhere in it. A template titled with the article's subject absorbed every ref that mentions it. The bridge now needs the whole title as a phrase in the ref, with every distinctive word present, or a symmetric title-to-title score. A title alone must have at least four distinctive words, or three when both years are known and agree. Two known, different authors, reliable years more than two apart, or links to different websites veto a join. Details and measurements are in plan §33.
+
 6c also joins the two maps into `merged_citation_source_map/` (`part_sha1, page_id, merged_source_id, source_type, match_type, confidence, is_canonical`).
 
 **Output**: `merged_sources/`, `merged_citation_source_map/` (bucketed).
 
 ## Stage 6d: Cross-Page Matching — UVA `cross_page_matcher.py`
+
+**Deviations (2026-12-01, `NOTICE` 5): reference works.**
+- An ISBN whose members carry two or more different DOIs joins only its members without a DOI. ODNB entries, edited-volume chapters and similar each have their own DOI under the work's ISBN. This rule also applies in 6a–6c.
+- The author+year pass does not join two titles that each have a word the other lacks with no close spelling, such as database entries like "X at Catalogue of Life".
+- The canonical member is chosen by identifier tier, then by how many members share its title, then by citations.
 
 Kept: hard-id groupby (doi 1.00, isbn/pmid .95, + pmc/arxiv/qid .95), author+year fuzzy with title threshold 85 and `author_key[:4]`+year blocking, no URL cross-page, hard-id sources excluded from fuzzy, deterministic `global_source_id = sha1("global:" + "|".join(sorted(members)))[:16]` (prefixed `<run id>.` when the build sets `WCD_RUN_ID`, 2026-11-13: an interim per-build handle; `ids.qualify_global_source_id`), canonical member by UVA `_id_priority` (identifier quality, then citation count), `confidence = None` for singletons.
 
