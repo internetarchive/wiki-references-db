@@ -17,13 +17,16 @@ import pytest
 from wcd_pipeline import global_match, stage6
 from wcd_schema import parquet as layout
 from wcd_schema.parquet import SCHEMAS
+from wcd_semantic import policy
 
 DOMAIN = "en.wikipedia.org"
 MS = "matching_intermediate/merged_sources"
 
 TITLES = ["The Spirit of Japanese Law", "the spirit of japanese law!", "Spirit of the Japanese Law",
           "Britain and Japan", "Britain and Japan: Biographical Portraits", "A History of Exeter",
-          "History of Exeter, A", "abc", "", None, "Völkerwanderung und Reich", "Volkerwanderung und Reich"]
+          "History of Exeter, A", "abc", "", None, "Völkerwanderung und Reich", "Volkerwanderung und Reich",
+          # database entries that differ in one word (policy.distinct_entries)
+          "Ablabera advena at Catalogue of Life", "Ablabera amoena at Catalogue of Life", "Khoy County", "Maku County"]
 
 
 def _rows(seed: int, n: int) -> list[dict]:
@@ -76,9 +79,17 @@ def _read(base, ds):
                   key=repr)
 
 
+@pytest.mark.parametrize("rules", ["wcd", "upstream"])
 @pytest.mark.parametrize("seed,n", [(1, 400), (2, 1500), (3, 3000)])
-def test_scaled_engine_matches_vendored(tmp_path, monkeypatch, seed, n):
+def test_scaled_engine_matches_vendored(tmp_path, monkeypatch, seed, n, rules):
+    monkeypatch.setattr(policy, "UPSTREAM", rules == "upstream")
     rows = _rows(seed, n)
+    # the ISBN rule has groups to act on: an ISBN whose members carry different DOIs
+    by_isbn: dict = {}
+    for r in rows:
+        if r["extracted_isbn"] and r["extracted_doi"]:
+            by_isbn.setdefault(r["extracted_isbn"], set()).add(r["extracted_doi"])
+    assert any(len(d) > 1 for d in by_isbn.values())
     a, b = tmp_path / "a", tmp_path / "b"
     _write_input(a, rows)
     _write_input(b, rows)

@@ -37,6 +37,7 @@ import os
 import shutil
 import time
 
+import duckdb
 import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -45,6 +46,7 @@ from rapidfuzz import fuzz, process
 from wcd_schema import parquet as layout
 from wcd_schema.ids import qualify_global_source_id, qualify_global_source_id_sql
 from wcd_semantic import match_global as vendored
+from wcd_semantic import policy
 
 from .config import duckdb_connect
 from .config import run_id as run_id_from_env
@@ -102,9 +104,18 @@ def _hard_pass(con, uf: IntUnionFind, columns: set[str]) -> dict[str, int]:
         if col not in columns:
             continue
         n_merged = 0
-        # groups in value order, members in source order (pandas groupby on the frame)
-        for (members,) in con.execute(f"SELECT list(idx ORDER BY idx) FROM ms WHERE {col} IS NOT NULL "
-                                      f"GROUP BY {col} HAVING count(*) > 1 ORDER BY {col}").fetchall():
+        # groups in value order, members in source order (pandas groupby on the frame); an ISBN
+        # group also brings its members' DOIs (policy.isbn_union_members, NOTICE 5)
+        isbn = sig == "isbn" and "extracted_doi" in columns
+        dois = ", list(extracted_doi ORDER BY idx)" if isbn else ""
+        for row in con.execute(f"SELECT list(idx ORDER BY idx){dois} FROM ms WHERE {col} IS NOT NULL "
+                               f"GROUP BY {col} HAVING count(*) > 1 ORDER BY {col}").fetchall():
+            members = row[0]
+            if isbn:
+                doi = dict(zip(row[0], row[1]))
+                members = policy.isbn_union_members(members, lambda m: policy.ident(doi.get(m)))
+                if len(members) < 2:
+                    continue
             first = members[0]
             for m in members[1:]:
                 uf.union(first, m, sig, conf)
@@ -143,12 +154,17 @@ def _fuzzy_pass(con, uf: IntUnionFind, threshold: int, columns: set[str]) -> int
                     continue
                 row = scores[r]
                 for j in np.nonzero(row[i + 1:] >= threshold)[0] + i + 1:
-                    if has[j]:
+                    if has[j] and (policy.UPSTREAM or not policy.distinct_entries(titles[i], titles[j])):
                         score = float(row[j])
                         conf = round(0.60 + (score - threshold) / (100 - threshold) * 0.10, 4)
                         uf.union(ids[i], ids[j], "author_year_fuzzy", conf)
                         n_merged += 1
     return n_merged
+
+
+def _rules() -> str:
+    """Which matching rules the saved unions were computed under."""
+    return "upstream" if policy.UPSTREAM else "wcd-2026-12"
 
 
 def _unions_dir(parquet_base: str, domain: str):
@@ -163,7 +179,8 @@ def _save_unions(d, n: int, threshold: int, counts: dict, comp: pa.Table, edge: 
     d.mkdir(parents=True)
     pq.write_table(comp, d / "comp.parquet")
     pq.write_table(edge, d / "edge.parquet")
-    (d / "meta.json").write_text(json.dumps({"merged_sources": n, "threshold": threshold, "merges": counts}))
+    (d / "meta.json").write_text(json.dumps({"merged_sources": n, "threshold": threshold, "rules": _rules(),
+                                             "merges": counts}))
 
 
 def _load_unions(d, n: int, threshold: int):
@@ -172,7 +189,7 @@ def _load_unions(d, n: int, threshold: int):
         log(f"no saved unions in {d}: computing them")
         return None
     meta = json.loads(meta_path.read_text())
-    if meta["merged_sources"] != n or meta["threshold"] != threshold:
+    if meta["merged_sources"] != n or meta["threshold"] != threshold or meta.get("rules") != _rules():
         log(f"saved unions are for {meta['merged_sources']:,} sources / threshold {meta['threshold']}: recomputing")
         return None
     return meta["merges"], pq.read_table(d / "comp.parquet"), pq.read_table(d / "edge.parquet")
@@ -266,6 +283,18 @@ def _multi_ids(con, run_id: str | None = None) -> pa.Table:
                      "n_pages": pa.array(n_pages, pa.int32()), "page_ids": pa.array(page_ids, pa.string())})
 
 
+def _title_key_udf(con) -> None:
+    """``wcd_title_key(title)``: ``policy.title_key`` in DuckDB, so both engines group
+    titles the same way."""
+    def title_key(titles: pa.Array) -> pa.Array:
+        return pa.array([policy.title_key(t) for t in titles.to_pylist()], pa.string())
+    try:
+        con.create_function("wcd_title_key", title_key, ["VARCHAR"], "VARCHAR", type="arrow",
+                            null_handling="special")
+    except duckdb.CatalogException:
+        pass                                           # registered on this connection already
+
+
 def _build(con, parquet_base: str, domain: str) -> int:
     run_id = run_id_from_env()
     # a singleton's id: the UVA hash of its one member, qualified by the run id (if any)
@@ -279,14 +308,23 @@ def _build(con, parquet_base: str, domain: str) -> int:
         SELECT c.root, count(*) AS n_members, sum(ms.n_total_citations) AS n_total, min(c.idx) AS first_idx
         FROM comp_in c JOIN ms USING (idx) GROUP BY c.root""")
     # canonical member: vendored _id_priority (first non-NULL of doi > isbn > pmid > url,
-    # then citations), max() keeps the first in member (= source) order
-    con.execute("""CREATE TEMP TABLE canon AS
+    # then citations), max() keeps the first in member (= source) order; between the two,
+    # the number of members sharing the member's title (policy.canonical_key, NOTICE 5)
+    votes = "0"
+    if not policy.UPSTREAM:
+        _title_key_udf(con)
+        votes = ("CASE WHEN tkey IS NULL THEN 0 ELSE count(*) OVER (PARTITION BY root, tkey) END")
+    con.execute(f"""CREATE TEMP TABLE canon AS
         SELECT root, canonical_sha1, author_key, year, title, extracted_doi, extracted_isbn, extracted_pmid,
                extracted_pmc, extracted_arxiv, extracted_wikidata_qid, extracted_url
-        FROM (SELECT ms.*, c.root, row_number() OVER (PARTITION BY c.root ORDER BY
-                      CASE WHEN extracted_doi IS NOT NULL THEN 4 WHEN extracted_isbn IS NOT NULL THEN 3
-                           WHEN extracted_pmid IS NOT NULL THEN 2 WHEN extracted_url IS NOT NULL THEN 1 ELSE 0 END DESC,
-                      n_total_citations DESC, idx) AS rk FROM comp_in c JOIN ms USING (idx))
+        FROM (SELECT *, row_number() OVER (PARTITION BY root ORDER BY tier DESC, votes DESC,
+                      n_total_citations DESC, idx) AS rk
+              FROM (SELECT *, {votes} AS votes
+                    FROM (SELECT ms.*, c.root, {"wcd_title_key(title)" if not policy.UPSTREAM else "NULL"} AS tkey,
+                                 CASE WHEN extracted_doi IS NOT NULL THEN 4 WHEN extracted_isbn IS NOT NULL THEN 3
+                                      WHEN extracted_pmid IS NOT NULL THEN 2 WHEN extracted_url IS NOT NULL THEN 1
+                                      ELSE 0 END AS tier
+                          FROM comp_in c JOIN ms USING (idx))))
         WHERE rk = 1""")
     # run_global: the global source's source_type is that of the first source (in source
     # order, over the whole domain) with the same canonical_sha1

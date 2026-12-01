@@ -19,6 +19,7 @@ from typing import Optional
 import pandas as pd
 from rapidfuzz import fuzz
 
+from . import policy
 from .scoring import _compute_score
 from .unionfind import UnionFind
 
@@ -79,6 +80,10 @@ def hard_identifier_pass(
             continue
         valid = df[df[col].notna()][['merged_source_id', col]]
         grouped = valid.groupby(col)['merged_source_id'].apply(list)
+        if sig == 'isbn' and 'extracted_doi' in df.columns:
+            # DEVIATION (wcd, NOTICE 5): an ISBN shared by entries with their own DOIs
+            _doi = dict(zip(df['merged_source_id'], df['extracted_doi']))
+            grouped = grouped.map(lambda ms: policy.isbn_union_members(ms, lambda m: policy.ident(_doi.get(m))))
         n_merged = 0
         for val, members in grouped.items():
             if len(members) < 2:
@@ -146,7 +151,9 @@ def author_year_fuzzy_pass(
 
                 if ta and tb:
                     score = fuzz.token_sort_ratio(ta, tb)
-                    if score >= threshold:
+                    # DEVIATION (wcd, NOTICE 5): entries of one database ("X at Catalogue
+                    # of Life") pass the threshold on their shared boilerplate
+                    if score >= threshold and (policy.UPSTREAM or not policy.distinct_entries(ta, tb)):
                         conf = round(
                             0.60 + (score - threshold) / (100 - threshold) * 0.10, 4
                         )
@@ -238,6 +245,7 @@ def build_global_sources(
     map_rows = []
 
     for root, members in components.items():
+        title_votes = policy.title_votes(row_by_id.get(m, {}).get('title') for m in members)
         match_type, confidence = uf.edge_info.get(root, ('singleton', None))
         is_singleton = len(members) == 1
         if is_singleton:
@@ -249,7 +257,13 @@ def build_global_sources(
         n_pages = len(page_ids)
 
         # Canonical: highest identifier priority, then most citations
-        canonical_id = max(members, key=lambda m: _id_priority(row_by_id.get(m, {})))
+        if policy.UPSTREAM:
+            canonical_id = max(members, key=lambda m: _id_priority(row_by_id.get(m, {})))
+        else:
+            # DEVIATION (wcd, NOTICE 5): then the title most members share, so a reference
+            # work cited on thousands of pages is not named after one entry ("blink-182")
+            canonical_id = max(members, key=lambda m: policy.canonical_key(
+                _id_priority(row_by_id.get(m, {})), row_by_id.get(m, {}).get('title'), title_votes))
         canonical = row_by_id.get(canonical_id, {})
 
         n_total = sum(

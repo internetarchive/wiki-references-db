@@ -20,6 +20,7 @@ import numpy as np
 import pandas as pd
 from rapidfuzz import fuzz, process
 
+from . import policy
 from .unionfind import UnionFind
 
 # cannot seem to fix warning about pandas df concatenation issue deprication 
@@ -179,6 +180,10 @@ def build_source_map(
         confidence = CONFIDENCE[match_type]
         signal_df = df[df[col].notna()][['content_sha1', col]]
         grouped = signal_df.groupby(col)['content_sha1'].apply(list)
+        if match_type == 'isbn' and 'extracted_doi' in df.columns:
+            # DEVIATION (wcd, NOTICE 5): an ISBN shared by entries with their own DOIs
+            _doi = dict(zip(df['content_sha1'], df['extracted_doi']))
+            grouped = grouped.map(lambda ms: policy.isbn_union_members(ms, lambda m: policy.ident(_doi.get(m))))
         for val, members in grouped.items():
             if len(members) < 2:
                 continue
