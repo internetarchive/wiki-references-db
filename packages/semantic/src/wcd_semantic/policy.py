@@ -177,6 +177,8 @@ def distinct_entries(ta: str, tb: str) -> bool:
     "Volume 3" are different entries however similar the rest. A title that only
     adds words to the other ("Merry Christmas II You" / "… Mariah Carey Island") or
     differs by a typo is not."""
+    if ta == tb:                                   # most pairs over the threshold (147M on enwiki)
+        return False
     wa, wb = set(fold(ta).split()), set(fold(tb).split())
     only_a, only_b = wa - wb, wb - wa
     if not only_a or not only_b:
