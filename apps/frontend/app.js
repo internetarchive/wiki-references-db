@@ -42,6 +42,7 @@ const state = {
   pageId: null,
   status: "all",
   sort: "longest",
+  prefilled: null,      // the URL the box was filled with for the article on view
   view: "sources",      // "sources": one card per source; "wikitext": one entry per wikitext string
   removedOpen: false,   // the removed section is folded until opened
   span: null, // [first, latest] Date of the page's revisions: the bars' shared timeline
@@ -245,6 +246,21 @@ function renderHeader(summary) {
   $("wiki-link").href = summary.url || `https://${summary.domain}/?curid=${summary.page_id}`;
   $("count-current").textContent = "–";
   $("count-removed").textContent = "–";
+  prefillUrl(summary);
+}
+
+// the URL box always shows the article being viewed (a typed URL is replaced by its clean form)
+function articleUrl(summary) {
+  if (!summary.page_title) return summary.url || `https://${summary.domain}/?curid=${summary.page_id}`;
+  // readable like the wiki's own links: underscores, and only "%" and "?" escaped
+  const title = summary.page_title.replaceAll(" ", "_").replace(/[%?]/g, (c) => encodeURIComponent(c));
+  return `https://${summary.domain}/wiki/${title}`;
+}
+
+function prefillUrl(summary) {
+  const input = $("article-url");
+  input.value = articleUrl(summary);
+  state.prefilled = input.value;
 }
 
 function renderStrip(summary, timeline) {
@@ -826,9 +842,17 @@ $("url-form").addEventListener("submit", (event) => {
   lookUpUrl(input.value.trim());
 });
 
+// a filled-in URL is selected on focus, so typing or pasting replaces it
+$("article-url").addEventListener("focus", (event) => {
+  const input = event.currentTarget;
+  if (input.value && input.value === state.prefilled) input.select();
+});
+
 $("article-url").addEventListener("keydown", (event) => {
   const input = event.currentTarget;
-  if (event.key === "ArrowRight" && !input.value && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey) {
+  // → starts a link in an empty box, or in place of the filled-in URL while it is all selected
+  const replaceable = !input.value || (input.value === state.prefilled && input.selectionStart === 0 && input.selectionEnd === input.value.length);
+  if (event.key === "ArrowRight" && replaceable && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey) {
     event.preventDefault();
     input.value = WIKI_PREFIX;
     input.setSelectionRange(input.value.length, input.value.length);

@@ -10,7 +10,8 @@ exists next to `apps/api`; any static file server works too, as long as
 "Look up a Wikipedia article": paste an article URL (any tracked wiki), pick a
 random article, or look up by domain and page ID. In the empty URL box, → fills in
 `https://en.wikipedia.org/wiki/` so only the title needs typing; spaces typed or
-pasted into the box become underscores. The page then shows, top to
+pasted into the box become underscores. Whenever an article loads, the box shows its URL;
+it is selected on focus, so typing, pasting or → replaces it. The page then shows, top to
 bottom:
 
 * **The article**: title, wiki, links to the article and to this report, the
