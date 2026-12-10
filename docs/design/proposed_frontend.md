@@ -145,3 +145,33 @@ Postgres (psycopg / SQLAlchemy) for the three Postgres-only endpoints; the DuckD
 | `index.html` | branding, domain field | Low |
 | `main.py` | models extended (`domain`, `url`, new identifier fields, `high_confidence_count`, `parts`); error strings | Low |
 | `page_summary.py` | full rewrite of the query layer | **High** |
+---
+
+## 8. The article page and reports as built (revised 2026-12-10)
+
+The sections above planned the port of UVA's dashboard. The page has since been rebuilt around one article's sources (`index.html`, `app.js`, `article.css`, PR #28). This section records how it behaves now. `apps/frontend/README.md` has the full list of elements.
+
+**Design rule.** Content and interface must read apart:
+- **Content:** source titles, wikitext, parameter values. It sits on white, in serif headings, or in code blocks with an accent edge.
+- **Interface:** small sans-serif text with an icon. That covers actions (outlined chips), disclosures (toggles with a chevron that turns), dates and counts.
+- **Look:** Wikipedia's blues and serif headings, with a site bar and panels on a grey canvas.
+
+**Lookup.** In the empty URL box, → fills in `https://en.wikipedia.org/wiki/`. Spaces typed or pasted become underscores.
+
+**Two views of the list** (a toggle; `?view=wikitext` in links):
+- **By source**: one numbered card per source.
+  - The head is tinted: title, byline, key, badges.
+  - The body is white: the time-on-page bar, then the source's most recent wikitext, open, with its template parameters expanded. For a current source that is the most recent current form other than a bare `<ref name=… />` reuse; for a removed one, its last wikitext. Every other form is folded under one toggle.
+  - When other articles cite the source, a green box names the first three (`/sources/{id}/pages?exclude_…&limit=3`) and links to the full list. Nothing is shown when no other article cites it.
+- **By wikitext**: one compact entry per wikitext string in the latest revision (`/pages/{d}/{id}/citations`, most recently seen first).
+  - Each entry shows the wikitext, its type, ref name, since when and in how many revisions.
+  - Below it: Revisions and Pages links, its template parameters (folded), and the source it was matched to.
+  - The sort menu and bar legend do not apply and are hidden. The filter counts stay counts of sources.
+
+**Removed sources** are folded in both views under "Removed from the article (N)". They load on first open. The Removed filter shows them open.
+
+**"Show more"** is a full-width bar with a chevron and the number left.
+
+**Reports** (`reports.html`, `reports.js`):
+- They share `article.css`, with a "Back to the article" link when opened from one, and dates as "10 Mar 2006, 11:01" (UTC).
+- On "Pages citing this source", the page you came from stays in the list, highlighted and tagged, so the count matches the source's. The page-exclusion parameters of `/sources/{id}/pages` are now used only by the article page's three-name preview.
