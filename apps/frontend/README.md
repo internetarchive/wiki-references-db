@@ -54,7 +54,7 @@ Links carry `?domain=…&page_id=…` (plus `status`/`sort` when not the default
 `#domain/page_id` and `?url=<article URL>` (where old `/explorer/article?url=`
 links redirect) are accepted too.
 
-## Report pages (`reports.html`, `reports.js`)
+## Report pages (`reports.html`, `reports.js`, `article.css`)
 
 Served by `wcd-api` at these paths; the script routes on the path:
 
@@ -72,5 +72,7 @@ Served by `wcd-api` at these paths; the script routes on the path:
 * `/templates/report?legacy_id=…`: landing page for an old template link whose
   ID could not be translated.
 
-The report pages keep the earlier stylesheet (`styles.css`); the current page's
-row is highlighted and tagged in both page lists.
+The report pages share the article page's stylesheet (`article.css`): the same
+site bar, panels, action chips and "Show more" bar, a "Back to the article" link
+when opened from one, and dates as "10 Mar 2006, 11:01" (UTC). The current
+page's row is highlighted and tagged in both page lists.

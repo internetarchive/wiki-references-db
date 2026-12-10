@@ -42,16 +42,35 @@ function el(tag, { className = "", text = null, href = null, external = false, t
   return node;
 }
 
+// the chevron the article page's "Show more" bar carries
+function moreIcon() {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("class", "icon");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS(ns, "path");
+  path.setAttribute("d", "M6 9l6 6 6-6");
+  svg.append(path);
+  return svg;
+}
+
 function formatInteger(value) {
   return new Intl.NumberFormat().format(Number(value || 0));
 }
 
+// "10 Mar 2006, 11:01" (UTC, as the wiki's own history shows it)
 function formatTimestamp(value) {
   if (!value) {
     return "Unknown";
   }
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString();
+  const date = new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(value) ? value : `${value}Z`);
+  if (Number.isNaN(date.getTime())) {
+    return String(value);
+  }
+  const day = date.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+  const time = date.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "UTC" });
+  return `${day}, ${time}`;
 }
 
 function plural(count, word) {
@@ -114,7 +133,7 @@ function setHeader(title, subtitle) {
 }
 
 function card(...children) {
-  return el("article", { className: "card report-card" }, children);
+  return el("article", { className: "panel report-card" }, children);
 }
 
 function showError(message) {
@@ -139,7 +158,7 @@ function pagedSection({ headings, fetchPage, summarize, emptyText }) {
   const summary = el("p", { className: "muted", text: "Loading…" });
   const { node, body } = table(headings);
   const wrap = el("div", { className: "report-table-wrap" }, [node]);
-  const more = el("button", { className: "secondary-button hidden", text: "Show more" });
+  const more = el("button", { className: "btn more hidden" }, [moreIcon(), el("span", { text: "Show more" })]);
   more.type = "button";
   let offset = 0;
 
@@ -166,16 +185,15 @@ function pagedSection({ headings, fetchPage, summarize, emptyText }) {
 }
 
 function citationCard(sha1, info, links) {
-  const badges = el("div", { className: "source-badges" });
+  const badges = el("div", { className: "badges is-left" });
   if (info?.citation_type) {
-    badges.appendChild(el("span", { className: "source-badge", text: info.citation_type.replaceAll("_", " ") }));
+    badges.appendChild(el("span", { className: "badge", text: info.citation_type.replaceAll("_", " ") }));
   }
   return card(
-    el("p", { className: "section-label", text: "Normalized citation" }),
-    el("p", {}, [el("code", { className: "report-sha", text: sha1 })]),
-    badges,
-    el("pre", { className: "citation-text", text: info?.reference_normalized ?? "" }),
-    links.length ? el("div", { className: "citation-actions" }, links) : null
+    el("div", { className: "form-head" }, [el("span", { className: "form-tag", text: "Normalized citation" }), badges]),
+    el("pre", { className: "wt", text: info?.reference_normalized ?? "" }),
+    el("p", {}, [el("code", { className: "card-key", text: sha1 })]),
+    links.length ? el("div", { className: "form-actions" }, links) : null
   );
 }
 
@@ -192,12 +210,12 @@ async function historyReport(sha1) {
 
   const info = await fetchJson(`${API_BASE}/citations/${sha1}/pages?limit=0`);
   const links = [
-    el("a", { className: "inline-action", href: citationPagesUrl(sha1, domain, pageId),
+    el("a", { className: "action", href: citationPagesUrl(sha1, domain, pageId),
               text: `Cited on ${plural(info.total, "page")}` }),
   ];
   const allPagesAllowed = info.total <= HISTORY_MAX_PAGES;
   if (scoped && allPagesAllowed) {
-    links.push(el("a", { className: "inline-action", href: citationReportUrl(sha1), text: "History on all pages" }));
+    links.push(el("a", { className: "action", href: citationReportUrl(sha1), text: "History on all pages" }));
   }
 
   if (!scoped && !allPagesAllowed) {
@@ -208,7 +226,7 @@ async function historyReport(sha1) {
         el("p", { text: `This citation is on ${plural(info.total, "page")}, too many to list every revision at once.` }),
         el("p", { className: "muted", text: "Pick a page from the list to see that page's revisions." }),
         el("div", { className: "button-row" }, [
-          el("a", { className: "timeline-action-link", href: citationPagesUrl(sha1), text: "Show the pages" }),
+          el("a", { className: "btn btn-primary", href: citationPagesUrl(sha1), text: "Show the pages" }),
         ])
       )
     );
@@ -257,7 +275,7 @@ async function pagesReport(sha1) {
   setHeader("Pages Citing This Citation", "Every page with a citation that normalizes to the same text, in any revision.");
 
   const info = await fetchJson(`${API_BASE}/citations/${sha1}/pages?limit=0`);
-  const links = [el("a", { className: "inline-action", href: citationReportUrl(sha1, currentDomain, currentPageId),
+  const links = [el("a", { className: "action", href: citationReportUrl(sha1, currentDomain, currentPageId),
                            text: currentPageId ? "Revision history on this page" : "Revision history" })];
 
   const sections = pagedSection({
@@ -281,9 +299,9 @@ async function pagesReport(sha1) {
             cell(formatInteger(p.n_instances)),
             cell(p.reference_names.length ? p.reference_names.join(", ") : "—"),
             cell(
-              el("a", { className: "inline-action", href: citationReportUrl(sha1, p.domain, p.page_id), text: "Revisions" }),
+              el("a", { className: "action", href: citationReportUrl(sha1, p.domain, p.page_id), text: "Revisions" }),
               " ",
-              el("a", { className: "inline-action", href: p.url, external: true, text: "Wiki" })
+              el("a", { className: "action", href: p.url, external: true, text: "Wiki" })
             ),
           ]);
           return row;
@@ -328,15 +346,15 @@ async function templateReport() {
         total: result.total,
         count: result.citations.length,
         rows: result.citations.map((c) => el("tr", {}, [
-          cell(el("pre", { className: "citation-text citation-text-compact", text: c.reference_normalized })),
+          cell(el("pre", { className: "wt wt-compact", text: c.reference_normalized })),
           cell(c.appears_on_page_id
             ? pageLink(c.appears_on_domain, c.appears_on_page_id, c.appears_on_page_title)
             : "Unknown page"),
           cell(
-            el("a", { className: "inline-action", text: "History",
+            el("a", { className: "action", text: "History",
                       href: citationReportUrl(c.normalized_sha1, c.appears_on_domain, c.appears_on_page_id) }),
             " ",
-            el("a", { className: "inline-action", href: citationPagesUrl(c.normalized_sha1), text: "Pages" })
+            el("a", { className: "action", href: citationPagesUrl(c.normalized_sha1), text: "Pages" })
           ),
         ])),
       };
@@ -412,13 +430,25 @@ function legacyTemplateNotice() {
     el("p", { text: `This link asked for citations with ${key} = “${value}” in template #${legacyId} of the old explorer. ` +
                     "Templates are now identified by name, and this server cannot tell which template that old number meant." }),
     el("p", { className: "muted", text: "Open a page in the dashboard and use “Find matches” on a template parameter to run the same report." }),
-    el("div", { className: "button-row" }, [el("a", { className: "timeline-action-link", href: "/", text: "Go to the dashboard" })])
+    el("div", { className: "button-row" }, [el("a", { className: "btn btn-primary", href: "/", text: "Go to the dashboard" })])
   ));
 }
 
 // ---------------------------------------------------------------------------
 
+// "Back to the article" when the report was opened from one
+function showBackLink() {
+  const domain = params.get("domain");
+  const pageId = params.get("page_id");
+  if (domain && pageId && /^\d+$/.test(pageId)) {
+    const back = document.getElementById("report-back");
+    back.href = dashboardUrl(domain, pageId);
+    back.classList.remove("hidden");
+  }
+}
+
 async function route() {
+  showBackLink();
   const path = window.location.pathname.replace(/\/+$/, "");
   let match;
   try {

@@ -4,29 +4,31 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Citation Reports</title>
-    <link rel="stylesheet" href="/static/styles.css?v=v4-20261210" />
+    <link rel="stylesheet" href="/static/article.css?v=v5-20261210" />
   </head>
   <body>
-    <div class="page-shell">
-      <header class="hero hero-compact">
-        <nav class="site-nav" aria-label="Analytics navigation">
-          <a class="site-nav-link" href="/">Page Analytics</a>
-          <span class="site-nav-link is-active">Report</span>
-        </nav>
-        <p class="eyebrow">Wikipedia Citations Database</p>
+    <div class="site-bar">
+      <div class="site-bar-inner">
+        <a class="brand" href="/"><span class="brand-mark" aria-hidden="true">“</span>Wikipedia Citations Database<small>Sources over time</small></a>
+      </div>
+    </div>
+    <div class="page">
+      <header class="report-head panel">
+        <a id="report-back" class="back-link hidden" href="/">← Back to the article</a>
+        <p class="eyebrow">Report</p>
         <h1 id="report-title">Report</h1>
-        <p id="report-subtitle" class="hero-copy"></p>
+        <p id="report-subtitle" class="lede"></p>
       </header>
 
-      <main class="dashboard">
+      <main>
         <section id="report" class="report" aria-live="polite">
-          <article class="card report-card">
+          <article class="panel report-card">
             <p class="muted">Loading…</p>
           </article>
         </section>
       </main>
     </div>
 
-    <script src="/static/reports.js?v=v4-20261210" defer></script>
+    <script src="/static/reports.js?v=v5-20261210" defer></script>
   </body>
 </html>

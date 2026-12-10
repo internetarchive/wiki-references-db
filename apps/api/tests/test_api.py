@@ -422,7 +422,7 @@ def test_frontend_is_served(synthetic):
     with TestClient(create_app(settings, title_resolver=lambda *a: None)) as c:
         index = c.get("/")
         assert index.status_code == 200 and "Wikipedia Citations Database" in index.text and "UVA" not in index.text
-        assert c.get("/static/app.js").status_code == 200 and c.get("/static/styles.css").status_code == 200
+        assert c.get("/static/app.js").status_code == 200 and c.get("/static/article.css").status_code == 200
         assert 'API_BASE = "/api/v2"' in c.get("/static/app.js").text
         assert c.get("/static/article.css").status_code == 200 and "/static/article.css" in index.text
         for path in ("/citations/" + "a" * 40, "/citations/" + "a" * 40 + "/pages", "/templates/report", "/sources/abc/pages"):
