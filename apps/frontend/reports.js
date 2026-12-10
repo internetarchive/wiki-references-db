@@ -289,12 +289,8 @@ async function pagesReport(sha1) {
         count: result.pages.length,
         rows: result.pages.map((p) => {
           const isCurrent = p.domain === currentDomain && String(p.page_id) === String(currentPageId);
-          const name = el("span", {}, [pageLink(p.domain, p.page_id, p.page_title)]);
-          if (isCurrent) {
-            name.append(el("span", { className: "this-page-tag", text: "this page" }));
-          }
           const row = el("tr", { className: isCurrent ? "is-current" : "" }, [
-            cell(name),
+            cell(pageLink(p.domain, p.page_id, p.page_title)),
             cell(el("code", { text: String(p.page_id) })),
             cell(formatInteger(p.n_instances)),
             cell(p.reference_names.length ? p.reference_names.join(", ") : "—"),
@@ -389,8 +385,7 @@ async function sourcePagesReport(gid) {
   const sections = pagedSection({
     headings: ["Page", "Citations", "Revisions cited", "Still cited", "First seen", "Last seen"],
     emptyText: "No pages cite this source.",
-    summarize: (shown, total) => `Showing ${formatInteger(shown)} of ${plural(total, "page")}` +
-      (fromPageId ? ", the page you came from highlighted." : "."),
+    summarize: (shown, total) => `Showing ${formatInteger(shown)} of ${plural(total, "page")}.`,
     fetchPage: async (offset) => {
       // the page you came from stays in the list (highlighted), so the counts match the source's
       const query = new URLSearchParams({ limit: "50", offset: String(offset) });
@@ -400,10 +395,8 @@ async function sourcePagesReport(gid) {
         count: result.pages.length,
         rows: result.pages.map((p) => {
           const isFrom = p.domain === fromDomain && String(p.page_id) === String(fromPageId);
-          const name = el("span", {}, [pageLink(p.domain, p.page_id, p.page_title)]);
-          if (isFrom) name.append(el("span", { className: "this-page-tag", text: "the page you came from" }));
           return el("tr", { className: isFrom ? "is-current" : "" }, [
-          cell(name),
+          cell(pageLink(p.domain, p.page_id, p.page_title)),
           cell(formatInteger(p.citation_count)),
           cell(formatInteger(p.n_revisions_cited)),
           cell(p.is_current ? "yes" : "no"),

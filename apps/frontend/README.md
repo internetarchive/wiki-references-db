@@ -85,4 +85,4 @@ Served by `wcd-api` at these paths; the script routes on the path:
 The report pages share the article page's stylesheet (`article.css`): the same
 site bar, panels, action chips and "Show more" bar, a "Back to the article" link
 when opened from one, and dates as "10 Mar 2006, 11:01" (UTC). The current
-page's row is highlighted and tagged in both page lists.
+page's row is highlighted in both page lists.
