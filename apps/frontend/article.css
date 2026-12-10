@@ -41,6 +41,9 @@
   --code-line: #e1e4e8;
   --shadow: 0 1px 2px rgba(32, 33, 34, 0.06), 0 2px 8px rgba(32, 33, 34, 0.05);
   --radius: 8px;
+  /* one left edge for everything inside the page: panel text, section headings, card
+     contents. Measured from a box's outer edge, so each rule subtracts its own border. */
+  --inset: 24px;
   --serif: "Linux Libertine", Georgia, "Times New Roman", Times, serif;
   --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Helvetica, Arial, sans-serif;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
@@ -75,7 +78,7 @@ button, input, select { font: inherit; }
 .panel { background: var(--surface); border: 1px solid var(--border-soft); border-radius: var(--radius); box-shadow: var(--shadow); }
 
 /* -- lookup ------------------------------------------------------------------------ */
-.lookup { padding: 28px 32px 24px; display: flex; flex-direction: column; gap: 12px;
+.lookup { padding: 28px calc(var(--inset) - 1px) 24px; display: flex; flex-direction: column; gap: 12px;
   background: linear-gradient(180deg, var(--tint), var(--surface) 70%); }
 h1, h2, h3 { font-family: var(--serif); font-weight: 400; margin: 0; }
 h1 { font-size: 40px; line-height: 1.15; }
@@ -113,7 +116,7 @@ kbd {
 .pageid-form .field { flex: 1 1 220px; }
 
 /* -- article header and history strip ---------------------------------------------- */
-.article-head { padding: 24px 32px; display: flex; flex-direction: column; gap: 18px; }
+.article-head { padding: 24px calc(var(--inset) - 1px); display: flex; flex-direction: column; gap: 18px; }
 .article-title-row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 16px; }
 .article-title { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .article-meta { margin: 0; font-size: 14px; color: var(--muted); }
@@ -142,7 +145,7 @@ kbd {
 
 /* -- sources ----------------------------------------------------------------------- */
 .sources { display: flex; flex-direction: column; gap: 16px; }
-.section-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 12px; padding: 0 4px 4px; }
+.section-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 12px; padding: 0 var(--inset) 4px; }
 .section-head p { margin: 2px 0 0; font-size: 14px; color: var(--muted); }
 .controls { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 .filter {
@@ -161,7 +164,7 @@ kbd {
 }
 .view:hover { color: var(--ink); }
 .view[aria-pressed="true"] { background: #fff; color: var(--accent-strong); font-weight: 600; box-shadow: 0 1px 2px rgba(32, 33, 34, 0.18); }
-.legend { display: flex; flex-wrap: wrap; gap: 18px; font-size: 12px; color: var(--muted); padding: 0 4px; }
+.legend { display: flex; flex-wrap: wrap; gap: 18px; font-size: 12px; color: var(--muted); padding: 0 var(--inset); }
 .legend span { display: inline-flex; align-items: center; gap: 6px; }
 .swatch { display: inline-block; width: 22px; height: 8px; border-radius: 4px; background: var(--bar); }
 .swatch.is-removed { background: var(--bar-removed); }
@@ -173,7 +176,7 @@ kbd {
 .card { background: var(--surface); border: 1px solid var(--border-soft); border-left: 4px solid var(--accent); border-radius: var(--radius);
   box-shadow: var(--shadow); display: flex; flex-direction: column; min-width: 0; overflow: hidden; }
 .card.is-removed { border-left-color: var(--bar-removed); background: var(--subtle); }
-.card-head { display: flex; align-items: flex-start; gap: 14px; flex-wrap: wrap; padding: 16px 20px 14px; background: var(--tint); border-bottom: 1px solid var(--border-soft); }
+.card-head { display: flex; align-items: flex-start; gap: 14px; flex-wrap: wrap; padding: 16px calc(var(--inset) - 4px) 14px; background: var(--tint); border-bottom: 1px solid var(--border-soft); }
 .card.is-removed .card-head { background: #f1f2f4; }
 .card-num {
   flex: 0 0 auto; min-width: 30px; height: 30px; padding: 0 6px; border-radius: 999px; background: #fff; border: 1px solid var(--accent-line);
@@ -197,7 +200,7 @@ a.card-title { color: var(--link); }
 .badge.is-removed { border-color: var(--removed); color: var(--removed-ink); background: var(--removed-soft); }
 .badge.is-shared { border-color: var(--shared); color: #fff; background: var(--shared); font-weight: 600; }
 
-.card-body { padding: 16px 20px 18px; display: flex; flex-direction: column; gap: 16px; }
+.card-body { padding: 16px calc(var(--inset) - 4px) 18px; display: flex; flex-direction: column; gap: 16px; }
 
 .bar-block { display: flex; flex-direction: column; gap: 4px; }
 .bar { position: relative; height: 18px; }
@@ -266,7 +269,7 @@ a.bar-mark:hover, a.bar-mark:focus { outline: 2px solid var(--link-hover); outli
 
 /* other articles citing the source: the interesting part, so it stands out */
 .cited-by {
-  margin: 0 20px 18px; padding: 12px 16px; border: 1px solid var(--shared-line); border-radius: 6px; background: var(--shared-soft);
+  margin: 0 calc(var(--inset) - 4px) 18px; padding: 12px 16px; border: 1px solid var(--shared-line); border-radius: 6px; background: var(--shared-soft);
   display: flex; flex-direction: column; gap: 6px; align-items: flex-start;
 }
 .cited-by-head { display: flex; align-items: center; gap: 8px; color: var(--shared); font-size: 15px; }
@@ -279,7 +282,7 @@ a.bar-mark:hover, a.bar-mark:focus { outline: 2px solid var(--link-hover); outli
 /* the wikitext view: a compact entry per string, the wikitext first */
 .entry {
   background: var(--surface); border: 1px solid var(--border-soft); border-left: 4px solid var(--accent); border-radius: var(--radius);
-  box-shadow: var(--shadow); padding: 12px 16px 14px; display: flex; flex-direction: column; gap: 8px; min-width: 0;
+  box-shadow: var(--shadow); padding: 12px calc(var(--inset) - 4px) 14px; display: flex; flex-direction: column; gap: 8px; min-width: 0;
 }
 .entry.is-removed { border-left-color: var(--bar-removed); background: var(--subtle); }
 .entry .card-num { min-width: 26px; height: 26px; font-size: 12px; }
@@ -307,7 +310,7 @@ a.bar-mark:hover, a.bar-mark:focus { outline: 2px solid var(--link-hover); outli
 }
 .removed-count:empty { display: none; }
 
-.list-status { margin: 0; font-size: 14px; color: var(--muted); }
+.list-status { margin: 0; padding: 0 var(--inset); font-size: 14px; color: var(--muted); }
 
 /* "show more": a full-width bar, so it is not missed at the end of a long list */
 .more {
@@ -317,17 +320,17 @@ a.bar-mark:hover, a.bar-mark:focus { outline: 2px solid var(--link-hover); outli
 .more:hover { background: var(--accent-soft); border-style: solid; border-color: var(--accent); }
 .more .icon { width: 20px; height: 20px; }
 .more-left { font-weight: 400; color: var(--muted); font-size: 13px; }
-.removed-head { margin-top: 18px; padding: 16px 4px 0; border-top: 2px dashed var(--border); display: flex; flex-direction: column; gap: 4px; }
+.removed-head { margin-top: 18px; padding: 16px var(--inset) 0; border-top: 2px dashed var(--border); display: flex; flex-direction: column; gap: 4px; }
 .removed-head p { margin: 0; font-size: 14px; color: var(--muted); }
 
 /* -- metrics ----------------------------------------------------------------------- */
 .metrics { display: flex; flex-direction: column; gap: 16px; padding-top: 8px; }
-.metrics-head { padding: 0 4px; }
+.metrics-head { padding: 0 var(--inset); }
 .metrics-head p { margin: 2px 0 0; font-size: 14px; color: var(--muted); }
 .metric-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
 .metric-grid.is-wide { grid-template-columns: 2fr 1fr; }
 .metric { background: var(--surface); border: 1px solid var(--border-soft); border-radius: var(--radius); box-shadow: var(--shadow);
-  padding: 16px 18px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+  padding: 16px calc(var(--inset) - 1px); display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .metric p { margin: 0; font-size: 13px; color: var(--muted); }
 .chart { width: 100%; height: 180px; display: block; }
 .chart-axis { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); }
@@ -344,13 +347,13 @@ a.bar-mark:hover, a.bar-mark:focus { outline: 2px solid var(--link-hover); outli
 .plain-list li { display: flex; justify-content: space-between; gap: 8px; }
 
 /* -- report pages (reports.html) ------------------------------------------------------ */
-.report-head { padding: 24px 32px; display: flex; flex-direction: column; gap: 6px;
+.report-head { padding: 24px calc(var(--inset) - 1px); display: flex; flex-direction: column; gap: 6px;
   background: linear-gradient(180deg, var(--tint), var(--surface) 70%); }
 .report-head h1 { font-size: 34px; }
 .eyebrow { margin: 0; color: var(--faint); font-size: 12px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; }
 .back-link { align-self: flex-start; font-size: 14px; margin-bottom: 6px; }
 .report { display: flex; flex-direction: column; gap: 20px; }
-.report-card { padding: 20px 24px; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.report-card { padding: 20px calc(var(--inset) - 1px); display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 .report-card > p { margin: 0; }
 .badges.is-left { justify-content: flex-start; }
 .wt-compact { max-height: 7em; font-size: 12px; padding: 8px 10px; }
@@ -383,15 +386,15 @@ a.bar-mark:hover, a.bar-mark:focus { outline: 2px solid var(--link-hover); outli
   .site-bar-inner { padding: 10px 16px; }
   .brand small { display: none; }
   .page { padding: 16px 16px 40px; gap: 20px; }
-  .lookup, .article-head, .report-head { padding: 20px 16px; }
-  .report-card { padding: 16px; }
+  :root { --inset: 16px; }
+  .lookup, .article-head, .report-head { padding-top: 20px; padding-bottom: 20px; }
   .report-head h1 { font-size: 28px; }
   h1 { font-size: 30px; }
   h2 { font-size: 28px; }
   h3 { font-size: 22px; }
-  .card-head { padding: 14px; }
-  .card-body { padding: 14px; }
-  .cited-by { margin: 0 14px 14px; }
+  .card-head { padding-top: 14px; padding-bottom: 14px; }
+  .card-body { padding-top: 14px; padding-bottom: 14px; }
+  .cited-by { margin: 0 calc(var(--inset) - 4px) 14px; }
   .badges { justify-content: flex-start; }
   /* parameters stack on a phone: name, value, then its action */
   .tpl table, .tpl tbody, .tpl tr, .tpl th, .tpl td { display: block; width: auto; }
