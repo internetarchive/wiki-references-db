@@ -1171,6 +1171,23 @@ button:disabled {
 
 .report-table tr.is-current td {
   background: var(--accent-soft);
+  font-weight: 600;
+}
+
+.report-table tr.is-current td:first-child {
+  box-shadow: inset 4px 0 0 var(--accent, #3366cc);
+}
+
+.this-page-tag {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--accent, #3366cc);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  vertical-align: 1px;
 }
 
 .citation-param-table {

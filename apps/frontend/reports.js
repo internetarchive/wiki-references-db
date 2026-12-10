@@ -273,7 +273,7 @@ async function pagesReport(sha1) {
           const isCurrent = p.domain === currentDomain && String(p.page_id) === String(currentPageId);
           const name = el("span", {}, [pageLink(p.domain, p.page_id, p.page_title)]);
           if (isCurrent) {
-            name.append(el("span", { className: "muted", text: " (this page)" }));
+            name.append(el("span", { className: "this-page-tag", text: "this page" }));
           }
           const row = el("tr", { className: isCurrent ? "is-current" : "" }, [
             cell(name),
@@ -370,28 +370,29 @@ async function sourcePagesReport(gid) {
   ]);
   const sections = pagedSection({
     headings: ["Page", "Citations", "Revisions cited", "Still cited", "First seen", "Last seen"],
-    emptyText: "No other pages cite this source.",
+    emptyText: "No pages cite this source.",
     summarize: (shown, total) => `Showing ${formatInteger(shown)} of ${plural(total, "page")}` +
-      (fromPageId ? " (the page you came from is left out)." : "."),
+      (fromPageId ? ", the page you came from highlighted." : "."),
     fetchPage: async (offset) => {
+      // the page you came from stays in the list (highlighted), so the counts match the source's
       const query = new URLSearchParams({ limit: "50", offset: String(offset) });
-      if (fromDomain && fromPageId) {
-        query.set("exclude_domain", fromDomain);
-        query.set("exclude_page_id", fromPageId);
-      }
       const result = await fetchJson(`${API_BASE}/sources/${encodeURIComponent(gid)}/pages?${query}`);
-      const total = fromPageId ? Math.max(0, result.total_pages - 1) : result.total_pages;
       return {
-        total,
+        total: result.total_pages,
         count: result.pages.length,
-        rows: result.pages.map((p) => el("tr", {}, [
-          cell(pageLink(p.domain, p.page_id, p.page_title)),
+        rows: result.pages.map((p) => {
+          const isFrom = p.domain === fromDomain && String(p.page_id) === String(fromPageId);
+          const name = el("span", {}, [pageLink(p.domain, p.page_id, p.page_title)]);
+          if (isFrom) name.append(el("span", { className: "this-page-tag", text: "the page you came from" }));
+          return el("tr", { className: isFrom ? "is-current" : "" }, [
+          cell(name),
           cell(formatInteger(p.citation_count)),
           cell(formatInteger(p.n_revisions_cited)),
           cell(p.is_current ? "yes" : "no"),
           cell(formatTimestamp(p.first_seen)),
           cell(formatTimestamp(p.last_seen)),
-        ])),
+          ]);
+        }),
       };
     },
   });

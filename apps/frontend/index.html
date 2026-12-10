@@ -4,12 +4,16 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Wikipedia Citations Database</title>
-    <link rel="stylesheet" href="/static/article.css?v=v4-20261114c" />
+    <link rel="stylesheet" href="/static/article.css?v=v5-20261210" />
   </head>
   <body>
+    <div class="site-bar">
+      <div class="site-bar-inner">
+        <a class="brand" href="/"><span class="brand-mark" aria-hidden="true">“</span>Wikipedia Citations Database<small>Sources over time</small></a>
+      </div>
+    </div>
     <div class="page">
-      <header class="lookup">
-        <p class="eyebrow"><a href="/">Wikipedia Citations Database</a></p>
+      <header class="lookup panel">
         <h1>Look Up a Wikipedia Article</h1>
         <p class="lede">
           Paste a link to an article to see every source it has cited, how each one is written in the wikitext,
@@ -27,6 +31,7 @@
           <button id="random-button" type="button" class="btn">Random article</button>
         </form>
         <p class="hint">
+          Press <kbd>→</kbd> in the empty box to start an English Wikipedia link, then type the title (spaces become underscores).
           Any tracked wiki works. Have a page ID instead?
           <button id="pageid-toggle" type="button" class="linkish" aria-expanded="false" aria-controls="pageid-form">Look up by page ID</button>
         </p>
@@ -45,8 +50,8 @@
       </header>
 
       <main id="article" class="hidden">
-        <div style="display: flex; flex-direction: column; gap: 32px">
-          <section class="article-head" aria-labelledby="article-title">
+        <div style="display: flex; flex-direction: column; gap: 28px">
+          <section class="article-head panel" aria-labelledby="article-title">
             <div class="article-title-row">
               <div class="article-title">
                 <h2 id="article-title">Article</h2>
@@ -99,7 +104,7 @@
             <div id="current-block" class="source-list">
               <div id="current-list" class="source-list"></div>
               <p id="current-status" class="list-status" aria-live="polite"></p>
-              <button id="current-more" type="button" class="btn btn-small more hidden"></button>
+              <button id="current-more" type="button" class="btn more hidden"></button>
             </div>
 
             <div id="removed-block" class="source-list">
@@ -109,7 +114,7 @@
               </div>
               <div id="removed-list" class="source-list"></div>
               <p id="removed-status" class="list-status" aria-live="polite"></p>
-              <button id="removed-more" type="button" class="btn btn-small more hidden"></button>
+              <button id="removed-more" type="button" class="btn more hidden"></button>
             </div>
           </section>
 
@@ -149,6 +154,6 @@
       </main>
     </div>
 
-    <script src="/static/app.js?v=v4-20261114c" defer></script>
+    <script src="/static/app.js?v=v5-20261210" defer></script>
   </body>
 </html>

@@ -8,7 +8,8 @@
 const API_BASE = "/api/v2";
 const DEFAULT_DOMAIN = "en.wikipedia.org";
 const PAGE_SIZE = { current: 10, removed: 5 };
-const EARLIER_FORMS_SHOWN = 2;
+const WIKI_PREFIX = "https://en.wikipedia.org/wiki/";
+const CITED_BY_PREVIEW = 3;
 
 const pagePath = (domain, pageId, tail) =>
   `${API_BASE}/pages/${encodeURIComponent(domain)}/${encodeURIComponent(pageId)}/${tail}`;
@@ -68,6 +69,36 @@ function el(tag, props = {}, ...children) {
 
 function link(text, href, { external = false, cls = null, title = null } = {}) {
   return el("a", { href, class: cls, title, target: external ? "_blank" : null, rel: external ? "noreferrer" : null, text });
+}
+
+// stroke icons (24×24, currentColor), drawn inline so the page needs no icon font or image
+const ICONS = {
+  chevron: "M6 9l6 6 6-6",
+  external: "M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5",
+  history: "M3 12a9 9 0 1 0 2.6-6.4M3 4v5h5M12 7v5l3 2",
+  pages: "M8 3h7l5 5v11a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM15 3v5h5M9 13h7M9 17h5",
+  search: "M11 4a7 7 0 1 0 0 14 7 7 0 1 0 0-14zM20 20l-4-4",
+  articles: "M4 5h7v14H4zM13 5h7v6h-7zM13 13h7v6h-7z",
+  arrow: "M5 12h14M13 6l6 6-6 6",
+};
+
+function icon(name, cls = "icon") {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("class", cls);
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS(ns, "path");
+  path.setAttribute("d", ICONS[name]);
+  svg.append(path);
+  return svg;
+}
+
+// a link that is part of the interface (not the content): an icon and a label
+function action(text, href, iconName, { title = null, external = false } = {}) {
+  const a = link("", href, { cls: "action", title, external });
+  a.append(icon(iconName), el("span", { text }));
+  return a;
 }
 
 const fmtInt = (n) => new Intl.NumberFormat("en").format(Number(n || 0));
@@ -264,7 +295,7 @@ async function loadSources(status, append) {
     const result = await fetchJson(`${pagePath(state.domain, state.pageId, "sources")}?${query}`);
     if (token !== list.token) return;
     renderCounts(result.counts);
-    result.sources.forEach((source) => container.append(renderSource(source)));
+    result.sources.forEach((source, i) => container.append(renderSource(source, list.offset + i + 1)));
     list.offset += result.sources.length;
     list.total = result.total;
     statusLine.textContent = result.total
@@ -273,7 +304,9 @@ async function loadSources(status, append) {
         ? "No sources are cited in the latest revision."
         : "No sources have been removed from this article.";
     const left = result.total - list.offset;
-    more.textContent = `Show ${fmtInt(Math.min(left, PAGE_SIZE[status]))} more ${status} sources (${fmtInt(left)} left)`;
+    more.replaceChildren(icon("chevron"), el("span", {
+      text: `Show ${fmtInt(Math.min(left, PAGE_SIZE[status]))} more ${status} sources`,
+    }), el("span", { class: "more-left", text: `${fmtInt(left)} left` }));
     more.classList.toggle("hidden", left <= 0);
   } catch (error) {
     if (token === list.token) statusLine.textContent = error.message || "Unable to load sources.";
@@ -303,29 +336,61 @@ function displayKey(key) {
   return key.startsWith("part:") ? `${key.slice(0, 21)}…` : key;
 }
 
-function renderSource(source) {
+// the wikitext a card shows open: the most recent form (for a current source, the most recent
+// current form that is more than a bare `<ref name=… />` reuse)
+function leadFormOf(source, forms) {
+  const recent = (a, b) => (b.last_seen || "").localeCompare(a.last_seen || "") || (b.first_seen || "").localeCompare(a.first_seen || "");
+  if (source.is_current) {
+    const current = forms.filter((f) => f.current).sort(recent);
+    return current.find((f) => f.label !== "Named reuse") || current[0] || [...forms].sort(recent)[0];
+  }
+  return [...forms].sort(recent)[0];
+}
+
+// a readable stand-in title for a source with no title: its wikitext without the markup
+function wikitextGist(wikitext) {
+  const text = String(wikitext || "")
+    .replace(/<ref[^>]*\/>/gi, "").replace(/<\/?[^>]+>/g, " ")
+    .replace(/\{\{\s*[^|}]*\|?/g, " ").replace(/\}\}/g, " ")
+    .replace(/\[\[(?:[^|\]]*\|)?([^\]]*)\]\]/g, "$1").replace(/\[\S+\s([^\]]*)\]/g, "$1")
+    .replace(/'{2,}/g, "").replace(/\s*\|\s*/g, " · ").replace(/\s+/g, " ").trim();
+  return text.length > 140 ? `${text.slice(0, 139)}…` : text;
+}
+
+function renderSource(source, index) {
   const removed = !source.is_current;
   const card = el("article", { class: `card${removed ? " is-removed" : ""}` });
   const forms = source.forms || [];
-  const leadForm = forms.find((f) => f.current) || [...forms].sort((a, b) => (b.last_seen || "").localeCompare(a.last_seen || ""))[0];
+  const lead = leadFormOf(source, forms);
   const identified = Boolean(source.title);
 
-  // head: title (or the wikitext, for a source with no title), key, byline; badges
+  // head: number, title (or the gist of its wikitext), key and byline; badges
   const ident = el("div", { class: "card-ident" });
   if (identified) {
     const href = sourceHref(source);
-    ident.append(href ? link(source.title, href, { external: true, cls: "card-title" }) : el("span", { class: "card-title", text: source.title }));
-  } else if (leadForm) {
-    ident.append(el("pre", { class: "wt wt-lead", text: leadForm.wikitext }));
+    if (href) {
+      const a = link("", href, { external: true, cls: "card-title" });
+      a.append(source.title, icon("external", "icon icon-inline"));
+      ident.append(a);
+    } else {
+      ident.append(el("span", { class: "card-title", text: source.title }));
+    }
+  } else {
+    ident.append(el("span", { class: "card-title is-gist", text: wikitextGist(lead?.wikitext) || "Untitled source" }));
   }
-  if (source.source_key) ident.append(el("span", { class: "card-key", text: displayKey(source.source_key), title: source.source_key }));
+  const meta = el("div", { class: "card-meta" });
   const by = [source.author && `${source.author}${source.year ? ` (${source.year})` : ""}`, source.publication].filter(Boolean);
-  if (by.length) ident.append(el("span", { class: "card-byline", text: by.join(" · ") }));
+  if (by.length) meta.append(el("span", { class: "card-byline", text: by.join(" · ") }));
+  if (source.source_key) meta.append(el("span", { class: "card-key", text: displayKey(source.source_key), title: source.source_key }));
+  if (meta.childNodes.length) ident.append(meta);
 
   const badges = el("div", { class: "badges" });
   if (removed && source.last_seen) {
     const removal = (source.intervals || []).at(-1);
     badges.append(el("span", { class: "badge is-removed", text: `Removed ${fmtMonth(removal?.removed_at || source.last_seen)}` }));
+  }
+  if (source.other_pages > 0) {
+    badges.append(el("span", { class: "badge is-shared", text: `On ${plural(source.other_pages, "other article")}` }));
   }
   if (!identified && (source.source_key || "").startsWith("part:")) {
     badges.append(el("span", { class: "badge is-warn", text: "Not yet identified" }));
@@ -335,20 +400,33 @@ function renderSource(source) {
   IDENTIFIERS.forEach(({ field, label }) => {
     if (source[field] && field !== "extracted_url") badges.append(el("span", { class: "badge", text: label }));
   });
-  card.append(el("div", { class: "card-head" }, ident, badges));
+  card.append(el("header", { class: "card-head" },
+    el("span", { class: "card-num", text: String(index), "aria-hidden": "true" }), ident, badges));
 
-  card.append(renderBar(source));
-  card.append(renderForms(source, forms, leadForm, identified));
-
-  const foot = el("div", { class: "card-foot" });
-  if (source.other_pages > 0) {
-    foot.append(link(`Other articles citing this source (${fmtInt(source.other_pages)})`,
-      `/sources/${encodeURIComponent(source.global_source_id)}/pages?${new URLSearchParams({ domain: state.domain, page_id: state.pageId })}`));
-  } else {
-    foot.append(el("span", { class: "muted", text: "No other articles cite it." }));
-  }
-  card.append(foot);
+  card.append(el("div", { class: "card-body" }, renderBar(source), renderForms(source, forms, lead)));
+  if (source.other_pages > 0) card.append(renderCitedBy(source));
   return card;
+}
+
+// "Also cited by N other articles": the first few by name, and the full list
+function renderCitedBy(source) {
+  const n = source.other_pages;
+  const listUrl = `/sources/${encodeURIComponent(source.global_source_id)}/pages?${new URLSearchParams({ domain: state.domain, page_id: state.pageId })}`;
+  const names = el("ul", { class: "cited-by-list" });
+  const box = el("aside", { class: "cited-by" },
+    el("div", { class: "cited-by-head" }, icon("articles"),
+      el("strong", { text: `Also cited by ${plural(n, "other article")}` })),
+    names,
+    action(n > CITED_BY_PREVIEW ? `See all ${fmtInt(n)} articles` : "See them side by side", listUrl, "arrow"));
+  const query = new URLSearchParams({ limit: String(CITED_BY_PREVIEW), exclude_domain: state.domain, exclude_page_id: state.pageId });
+  fetchJson(`${API_BASE}/sources/${encodeURIComponent(source.global_source_id)}/pages?${query}`)
+    .then((result) => {
+      result.pages.forEach((p) => names.append(el("li", {},
+        link((p.page_title || `Page ${p.page_id}`).replaceAll("_", " "), `/?${new URLSearchParams({ domain: p.domain, page_id: String(p.page_id) })}`),
+        el("span", { class: "muted", text: ` · ${plural(p.citation_count, "citation")}${p.is_current ? "" : ", since removed"}` }))));
+    })
+    .catch(() => names.remove());
+  return box;
 }
 
 function renderBar(source) {
@@ -422,70 +500,62 @@ function templateReportUrl(name, key, value) {
   })}`;
 }
 
-function renderTemplates(templates) {
-  const box = el("details", { class: "tpl" }, el("summary", { text: `Template parameters (${templates.length})` }));
+function renderTemplates(templates, open) {
+  const n = templates.reduce((k, t) => k + Object.keys(t.parameters || {}).length, 0);
+  const box = el("details", { class: "tpl", open },
+    el("summary", {}, icon("chevron"), el("span", { text: `Template parameters (${n})` })));
   templates.forEach((t) => {
     const body = el("tbody");
     Object.entries(t.parameters || {}).forEach(([k, v]) => {
       const value = String(v ?? "");
       body.append(el("tr", {},
-        el("td", {}, el("code", { text: k })),
-        el("td", { text: value }),
-        el("td", {}, value.trim() ? link("Find matches", templateReportUrl(t.template_name, k, value), {
-          title: `Other citations whose ${t.template_name} has ${k} = this value`,
-        }) : "")));
+        el("th", { scope: "row" }, el("code", { text: k })),
+        el("td", { class: "tpl-value", text: value }),
+        el("td", { class: "tpl-find" }, value.trim()
+          ? action("Find matches", templateReportUrl(t.template_name, k, value), "search", {
+            title: `Other citations whose ${t.template_name} has ${k} = this value`,
+          })
+          : "")));
     });
-    box.append(el("table", {},
-      el("caption", { style: "text-align: left; font-weight: 600; padding: 4px 0", text: t.template_name }),
-      el("thead", {}, el("tr", {}, el("th", { text: "Parameter" }), el("th", { text: "Value" }), el("th", { text: "" }))),
-      body));
+    box.append(el("table", {}, el("caption", { text: `{{${t.template_name}}}` }), body));
   });
   return box;
 }
 
-function renderFormRow(form, { removedCard = false } = {}) {
+function renderFormRow(form, { lead = false, removedCard = false } = {}) {
   const earlier = !form.current;
-  const label = removedCard && earlier ? "Last wikitext" : form.label;
-  const body = el("div", { class: "form-body" }, el("pre", { class: "wt", text: form.wikitext || "(text unavailable)" }));
-  const links = el("div", { class: "form-links" });
-  if (form.normalized_sha1) {
-    links.append(link("Revisions with this wikitext",
-      `/citations/${form.normalized_sha1}?${new URLSearchParams({ domain: state.domain, page_id: state.pageId })}`));
-    links.append(link("Pages with this wikitext", `/citations/${form.normalized_sha1}/pages?${new URLSearchParams({ domain: state.domain, page_id: state.pageId })}`));
-  }
-  if (links.childNodes.length) body.append(links);
-  if (form.templates?.length) body.append(renderTemplates(form.templates));
-  const side = earlier
+  const label = removedCard && lead ? "Last wikitext" : form.label;
+  const when = earlier
     ? `${fmtMonth(form.first_seen)} – ${fmtMonth(form.last_seen)}`
     : `since ${fmtMonth(form.first_seen)} · ${plural(form.uses_latest, "use")}`;
-  return el("div", { class: `form-row${earlier && !removedCard ? " is-earlier" : ""}` },
-    el("span", { class: "form-label", text: label }), body, el("span", { class: "form-side", text: side }));
+  const row = el("div", { class: `form${lead ? " is-lead" : ""}${earlier && !removedCard ? " is-earlier" : ""}` },
+    el("div", { class: "form-head" }, el("span", { class: "form-tag", text: label }), el("span", { class: "form-when", text: when })),
+    el("pre", { class: "wt", text: form.wikitext || "(text unavailable)" }));
+  if (form.templates?.length) row.append(renderTemplates(form.templates, lead));
+  if (form.normalized_sha1) {
+    const q = new URLSearchParams({ domain: state.domain, page_id: state.pageId });
+    row.append(el("div", { class: "form-actions" },
+      action("Revisions with this wikitext", `/citations/${form.normalized_sha1}?${q}`, "history"),
+      action("Pages with this wikitext", `/citations/${form.normalized_sha1}/pages?${q}`, "pages")));
+  }
+  return row;
 }
 
-function renderForms(source, forms, leadForm, identified) {
+// the lead form open; every other form (current or earlier) folded under one toggle
+function renderForms(source, forms, lead) {
+  const removedCard = !source.is_current;
   const box = el("div", { class: "forms" });
-  const removed = !source.is_current;
-  if (removed) {
-    // a removed source: its last wikitext (unless it already leads the card), the rest folded
-    const byLast = [...forms].sort((a, b) => (b.last_seen || "").localeCompare(a.last_seen || ""));
-    const shown = identified ? byLast.slice(0, 1) : [];
-    shown.forEach((f) => box.append(renderFormRow(f, { removedCard: true })));
-    const rest = byLast.filter((f) => !shown.includes(f) && f !== (identified ? null : leadForm));
-    if (rest.length) {
-      const more = el("details", { class: "form-more" }, el("summary", { text: `${plural(rest.length, "earlier form")}` }));
-      rest.forEach((f) => more.append(renderFormRow(f)));
-      box.append(more);
-    }
-    return box;
-  }
-  const current = forms.filter((f) => f.current);
-  const earlier = forms.filter((f) => !f.current);
-  current.forEach((f) => box.append(renderFormRow(f)));
-  earlier.slice(0, EARLIER_FORMS_SHOWN).forEach((f) => box.append(renderFormRow(f)));
-  if (earlier.length > EARLIER_FORMS_SHOWN) {
+  if (lead) box.append(renderFormRow(lead, { lead: true, removedCard }));
+  const rest = forms.filter((f) => f !== lead);
+  if (rest.length) {
+    const nCurrent = rest.filter((f) => f.current).length;
+    const parts = [nCurrent && `${fmtInt(nCurrent)} current`, rest.length - nCurrent && `${fmtInt(rest.length - nCurrent)} earlier`].filter(Boolean);
     const more = el("details", { class: "form-more" },
-      el("summary", { text: `${plural(earlier.length - EARLIER_FORMS_SHOWN, "more earlier form")}` }));
-    earlier.slice(EARLIER_FORMS_SHOWN).forEach((f) => more.append(renderFormRow(f)));
+      el("summary", {}, icon("chevron"),
+        el("span", { text: rest.length === 1 ? "1 more wikitext form" : `${fmtInt(rest.length)} more wikitext forms` }),
+        el("span", { class: "summary-note", text: ` (${parts.join(", ")})` })));
+    // a wrapper: a <details> element's contents cannot be laid out as flex items in every browser
+    more.append(el("div", { class: "form-more-body" }, rest.map((f) => renderFormRow(f, { removedCard }))));
     box.append(more);
   }
   return box;
@@ -616,6 +686,23 @@ $("url-form").addEventListener("submit", (event) => {
   // an empty field looks up the example shown in it, which is what "Look up" suggests
   if (!input.value.trim()) input.value = input.placeholder;
   lookUpUrl(input.value.trim());
+});
+
+$("article-url").addEventListener("keydown", (event) => {
+  const input = event.currentTarget;
+  if (event.key === "ArrowRight" && !input.value && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey) {
+    event.preventDefault();
+    input.value = WIKI_PREFIX;
+    input.setSelectionRange(input.value.length, input.value.length);
+  }
+});
+
+$("article-url").addEventListener("input", (event) => {
+  const input = event.currentTarget;
+  if (!input.value.includes(" ")) return;
+  const [start, end] = [input.selectionStart, input.selectionEnd];
+  input.value = input.value.replaceAll(" ", "_");   // same length: the caret stays put
+  input.setSelectionRange(start, end);
 });
 
 $("random-button").addEventListener("click", loadRandom);
