@@ -174,4 +174,4 @@ The sections above planned the port of UVA's dashboard. The page has since been 
 
 **Reports** (`reports.html`, `reports.js`):
 - They share `article.css`, with a "Back to the article" link when opened from one, and dates as "10 Mar 2006, 11:01" (UTC).
-- On "Pages citing this source", the page you came from stays in the list, highlighted and tagged, so the count matches the source's. The page-exclusion parameters of `/sources/{id}/pages` are now used only by the article page's three-name preview.
+- On "Pages citing this source", the page you came from stays in the list, highlighted, so the count matches the source's. The page-exclusion parameters of `/sources/{id}/pages` are now used only by the article page's three-name preview.

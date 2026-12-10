@@ -1134,7 +1134,7 @@ Two follow-ups came after: the report pages in the same style, and a toggle betw
 - A source with no title gets a stand-in title from its wikitext without the markup, set in italics.
 - The cited-by box fetches three names per card. That is one small request per card with other citers; the endpoint answered in about 5 ms.
 - The wikitext view's filter counts stay counts of sources (188 current on Easter Island, against 215 citations in its latest revision), and its list keeps the API's order (most recently seen first) with no sort menu.
-- The citation-pages report tags the current page the same way as the source-pages report.
+- The citation-pages report highlights the current page the same way as the source-pages report (a highlighted row only; an extra badge was dropped on review, PR #31).
 
 **Open.**
 - **Mis-merges:** testing surfaced a source on Easter Island that merges two Hunt 2006 papers. That is SCA-697, one of the matching tickets SCA-697 to SCA-705 from the audit's remaining findings.
