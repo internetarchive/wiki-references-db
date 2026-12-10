@@ -53,6 +53,26 @@ class PageHeader(BaseModel):
     latest_revision_timestamp: datetime | None = None
 
 
+class PageFreshnessResponse(BaseModel):
+    """Whether the wiki has newer revisions of the page than the database holds."""
+    domain: str
+    page_id: int
+    #: the newest revision of the page in the database
+    tracked_revision_id: int
+    tracked_timestamp: datetime
+    #: the page's latest revision on the wiki (None when the page no longer exists there)
+    wiki_revision_id: int | None = None
+    wiki_timestamp: datetime | None = None
+    edited_since: bool
+    #: edits on the wiki after the tracked revision, counted up to 50 (``edits_since_more``: more)
+    edits_since: int = 0
+    edits_since_more: bool = False
+    page_missing: bool = False
+    #: when the wiki was asked (UTC); ``cached``: this answer came from the cache
+    checked_at: datetime
+    cached: bool = False
+
+
 class CitationTypeCount(BaseModel):
     citation_type: str
     count: int = Field(..., ge=0)

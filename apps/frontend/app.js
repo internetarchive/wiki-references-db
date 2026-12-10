@@ -83,6 +83,7 @@ const ICONS = {
   search: "M11 4a7 7 0 1 0 0 14 7 7 0 1 0 0-14zM20 20l-4-4",
   articles: "M4 5h7v14H4zM13 5h7v6h-7zM13 13h7v6h-7z",
   arrow: "M5 12h14M13 6l6 6-6 6",
+  pencil: "M4 20h4L19 9l-4-4L4 16v4zM14 6l4 4",
 };
 
 function icon(name, cls = "icon") {
@@ -206,6 +207,7 @@ async function loadArticle(domain, pageId) {
   state.span = first && latest ? [first.getTime(), latest.getTime()] : null;
 
   renderHeader(summary);
+  checkFreshness(domain, state.pageId);
   renderStrip(summary, timeline);
   renderMetrics(summary, timeline);
   $("article").classList.remove("hidden");
@@ -234,6 +236,38 @@ function extraParams() {
   if (state.sort !== "longest") out.sort = state.sort;
   if (state.view !== "sources") out.view = state.view;
   return out;
+}
+
+// ---------------------------------------------------------------------------
+// freshness: has the article been edited on the wiki since the data was refreshed?
+// ---------------------------------------------------------------------------
+
+async function checkFreshness(domain, pageId) {
+  const box = $("freshness");
+  box.classList.add("hidden");
+  box.replaceChildren();
+  let f;
+  try {
+    f = await fetchJson(pagePath(domain, pageId, "freshness"));
+  } catch (_) {
+    return;   // the wiki could not be asked: say nothing rather than guess
+  }
+  if (state.domain !== domain || state.pageId !== String(pageId)) return;   // another article since
+  if (f.page_missing) {
+    box.append(icon("pencil"), el("span", {},
+      el("strong", { text: "This page no longer exists on the wiki. " }),
+      `The report covers its history up to ${fmtDay(f.tracked_timestamp)}.`));
+  } else if (f.edited_since) {
+    const n = f.edits_since_more ? `more than ${fmtInt(f.edits_since)} times` : plural(f.edits_since, "time");
+    box.append(icon("pencil"), el("span", {},
+      el("strong", { text: `Edited ${n} on Wikipedia since this report was updated. ` }),
+      `Latest edit ${fmtDay(f.wiki_timestamp)}; this report covers revisions up to ${fmtDay(f.tracked_timestamp)}.`),
+      action("See the changes", `https://${domain}/w/index.php?${new URLSearchParams({ diff: "cur", oldid: String(f.tracked_revision_id) })}`,
+        "external", { external: true }));
+  } else {
+    return;
+  }
+  box.classList.remove("hidden");
 }
 
 // ---------------------------------------------------------------------------
