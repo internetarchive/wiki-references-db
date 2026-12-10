@@ -1101,3 +1101,41 @@ The other hard-identifier unions (DOI, PMID, PMC, arXiv, Wikidata) are identical
 - **Bucket 144** runs out of memory in the parallel match step on every full run; match-big recovers it.
 - **materialize after a re-match** took 24.5 h, against 15.2 h projected in §32. 7b (23,067 s) and 7d (21,801 s) rewrite their whole tables.
 - **Replica placement** (own disk or VM) and `temp_file_limit`, as above.
+
+## 35. Dashboard: one open wikitext per source, a wikitext view, and reports in the same style (2026-12-10)
+
+**Why.** The user asked for eight quality-of-life changes to the article page:
+1. a quicker way to type an article URL;
+2. one open wikitext per source, with its parameters shown;
+3. other articles citing a source made prominent, and nothing said when there are none;
+4. content and interface easier to tell apart;
+5. the "pages citing this source" report keeping the page you came from;
+6. visible "show more" controls;
+7. entries easier to tell apart;
+8. a general refresh of the design.
+
+Two follow-ups came after: the report pages in the same style, and a toggle between the aggregated (by source) view and a view of the wikitext strings, with removed sources folded in both.
+
+**What landed** (PR #28, branch `frontend-qol`: 5e9f648, a070c8e, 4bd9316). `proposed_frontend.md` §8 describes the behaviour and `apps/frontend/README.md` the elements. In brief:
+- **Input:** the URL box's → prefix and underscores.
+- **Cards:** the lead-form rule, the cited-by box, numbered cards with a tinted head, icon chips and chevrons, and the full-width "Show more".
+- **By wikitext view:** built on `/pages/{d}/{id}/citations`.
+- **Removed sources:** folded, loading on first open.
+- **Reports:** moved onto `article.css`. The old UVA `styles.css` is removed, and the API's static-file test checks `article.css` instead.
+- **API:** no changes.
+
+**Verification.**
+- **Browser:** each change was checked in headless Chromium against the production API (Easter Island), at 1280 px and 390 px. That included the → prefix and underscores, the folded forms, the cited-by box, the highlighted report row, and all four report types. In the wikitext view: 25 entries with `?view=wikitext`; the removed section folded on load, then 5 cards (by source) or 13 strings (by wikitext) on opening; `?status=removed` opening it directly. There were no console errors and no horizontal scroll.
+- **Tests:** the API passes both tiers (22 with Postgres).
+- **Browser setup:** Chromium ran with libraries and fonts unpacked into the session's scratch directory (`apt-get download`, `FONTCONFIG_FILE`), with nothing installed on the VM.
+
+**Decisions taken without asking.**
+- The lead form of a current source skips bare `<ref name=… />` reuses, which carry no citation text.
+- A source with no title gets a stand-in title from its wikitext without the markup, set in italics.
+- The cited-by box fetches three names per card. That is one small request per card with other citers; the endpoint answered in about 5 ms.
+- The wikitext view's filter counts stay counts of sources (188 current on Easter Island, against 215 citations in its latest revision), and its list keeps the API's order (most recently seen first) with no sort menu.
+- The citation-pages report highlights the current page the same way as the source-pages report (a highlighted row only; an extra badge was dropped on review, PR #31).
+
+**Open.**
+- **Mis-merges:** testing surfaced a source on Easter Island that merges two Hunt 2006 papers. That is SCA-697, one of the matching tickets SCA-697 to SCA-705 from the audit's remaining findings.
+- **Wikitext view gaps:** the view has no sort and no search. Removed strings are listed per removed source, paged five sources at a time.
