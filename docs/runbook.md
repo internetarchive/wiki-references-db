@@ -28,7 +28,7 @@ repository root with `.env` filled in (`example.env`).
 | `WCD_RUN_ID` | Stage 6d | this build run's id (`[a-z0-9][a-z0-9_-]{0,39}`, e.g. `enwiki-20261101`); global source ids are written `<run id>.<hash>`. Unset: bare hashes, as the 2026-11 enwiki build. Set it for every new build so its ids cannot be confused with an earlier build's |
 | `REFRESH_*` | `scripts/refresh/run_weekly.sh` | the `wcd refresh` arguments: domain, sync directories, work directory, settings file, `--jobs`, hooks |
 | `SERVING_DIR`, `PRIMARY_URL`, `REPLICA_URL`, `SERVING_MIN_FREE_GB`, `API_SERVICE`, `API_HOST`, `API_PORT` | `scripts/serving/replica.sh` | serving snapshots and `api.env`; the primary and the replica; the free space below which a paused replica resumes; the systemd unit restarted to switch, and where it answers `/healthz` |
-| `API_*`, `WIKIPEDIA_API_*` | the API | CORS, default domain, pool size, User-Agent for title lookups; `API_LEGACY_TEMPLATE_IDS` (v1 template id table), `API_BASE_RUN_ID` (the run bare global source ids belong to), `API_DUCKDB_MEMORY_LIMIT` / `API_DUCKDB_THREADS` (per request: 1GB, 2) |
+| `API_*`, `WIKIPEDIA_API_*` | the API | CORS, default domain, pool size, User-Agent for title lookups; `API_LEGACY_TEMPLATE_IDS` (v1 template id table), `API_BASE_RUN_ID` (the run bare global source ids belong to), `API_DUCKDB_MEMORY_LIMIT` / `API_DUCKDB_THREADS` (per request: 1GB, 2); `API_FRESHNESS_TTL_SECONDS` (how long an "up to date" freshness answer is reused: 3600) |
 
 Postgres 16 and Python ≥ 3.10 with `uv sync`; Rust ≥ 1.85 only to build
 RevisionChest (`cargo build --release` in `rust/revisionchest`; CI also

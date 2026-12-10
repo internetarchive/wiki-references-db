@@ -18,6 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from .db import Database
 from .queries import BadRequest, NotFound, Unavailable
 from .queries.article import resolve_title
+from .queries.freshness import FreshnessCache, wiki_revisions_since
 from . import legacy
 from .routers import v1, v2
 from .settings import Settings
@@ -28,7 +29,8 @@ log = logging.getLogger("wcd_api")
 FRONTEND_DIR = Path(__file__).resolve().parents[3] / "frontend"
 
 
-def create_app(settings: Settings | None = None, *, title_resolver=resolve_title, frontend_dir: Path | None = FRONTEND_DIR) -> FastAPI:
+def create_app(settings: Settings | None = None, *, title_resolver=resolve_title, revision_lookup=wiki_revisions_since,
+               frontend_dir: Path | None = FRONTEND_DIR) -> FastAPI:
     settings = settings or Settings.from_env()
 
     @asynccontextmanager
@@ -42,6 +44,10 @@ def create_app(settings: Settings | None = None, *, title_resolver=resolve_title
                   description="Page-centric citation analytics over the WCD data model; see docs/design/proposed_api.md.")
     app.state.settings = settings
     app.state.title_resolver = title_resolver
+    # the freshness check asks the wiki (pluggable, so tests never touch the network) and
+    # keeps answers per process until the next refresh (queries/freshness.py)
+    app.state.revision_lookup = revision_lookup
+    app.state.freshness_cache = FreshnessCache(ttl=settings.freshness_ttl)
     app.state.legacy_template_names = legacy.load_template_names(settings.legacy_template_ids)
     app.state.legacy_template_ids_by_name = legacy.ids_by_name(app.state.legacy_template_names)
     if settings.cors_origins:

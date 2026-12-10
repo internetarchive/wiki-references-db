@@ -440,3 +440,52 @@ def test_request_duckdb_connections_are_limited(client):
         assert limit.endswith("MiB") and float(limit.split()[0]) < 1024, limit   # 1GB = 953.6 MiB
     finally:
         con.close()
+
+
+def test_freshness(synthetic):
+    """Edited since / up to date / deleted, from a fake wiki; and the cache: an "edited since"
+    answer is reused until the tracked revision changes, an "up to date" one for the TTL."""
+    from datetime import datetime
+
+    calls = []
+    wiki = {}
+
+    def lookup(domain, page_id, since, user_agent, contact_email):
+        calls.append((domain, page_id, since))
+        return wiki.get(page_id)
+
+    settings = Settings(database_url="postgresql+psycopg2://" + DSN.split("://", 1)[1], parquet_dir=synthetic["parquet_dir"],
+                        freshness_ttl=0)
+    with TestClient(create_app(settings, revision_lookup=lookup, frontend_dir=None)) as c:
+        tracked = c.get(f"/api/v2/pages/{D}/{PAGE_A}/freshness")   # the fake wiki has no such page
+        assert tracked.status_code == 200
+        t = tracked.json()
+        assert t["page_missing"] and not t["edited_since"] and calls[-1][:2] == (D, PAGE_A)
+        rid, ts = t["tracked_revision_id"], datetime.fromisoformat(t["tracked_timestamp"])
+
+        # edited twice since: newest first, back to the tracked revision
+        wiki[PAGE_A] = [(rid + 20, datetime(2030, 1, 2)), (rid + 10, datetime(2030, 1, 1)), (rid, ts)]
+        r = c.get(f"/api/v2/pages/{D}/{PAGE_A}/freshness").json()
+        assert r["edited_since"] and r["edits_since"] == 2 and r["wiki_revision_id"] == rid + 20 and not r["cached"]
+        n = len(calls)
+        # kept although the TTL is 0: it stays true until a refresh brings the edits in
+        r = c.get(f"/api/v2/pages/{D}/{PAGE_A}/freshness").json()
+        assert r["edited_since"] and r["cached"] and len(calls) == n
+
+        # up to date: the wiki's latest is the tracked revision; with TTL 0 it is asked again
+        wiki[PAGE_B] = [(9999999, datetime(1990, 1, 1))]
+        b = c.get(f"/api/v2/pages/{D}/{PAGE_B}/freshness").json()
+        wiki[PAGE_B] = [(b["tracked_revision_id"], datetime.fromisoformat(b["tracked_timestamp"]))]
+        n = len(calls)
+        b = c.get(f"/api/v2/pages/{D}/{PAGE_B}/freshness").json()
+        assert not b["edited_since"] and b["edits_since"] == 0 and len(calls) == n + 1
+
+        assert c.get(f"/api/v2/pages/{D}/999999/freshness").status_code == 404
+
+    def failing(*args, **kwargs):
+        import httpx
+        raise httpx.ConnectError("blocked")
+
+    with TestClient(create_app(settings, revision_lookup=failing, frontend_dir=None)) as c:
+        r = c.get(f"/api/v2/pages/{D}/{PAGE_A}/freshness")
+        assert r.status_code == 503 and "latest revision" in r.json()["error"]

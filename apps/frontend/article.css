@@ -122,6 +122,14 @@ kbd {
 .count-value { font-size: 26px; font-weight: 600; line-height: 1.2; }
 .count-value.is-faint { color: var(--faint); }
 .count-label { font-size: 13px; color: var(--muted); }
+.freshness {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 10px 14px; border-radius: 6px;
+  border: 1px solid var(--warn-border); background: var(--warn-soft); color: var(--warn-ink); font-size: 14px;
+}
+.freshness > .icon { width: 18px; height: 18px; }
+.freshness > span { flex: 1 1 360px; }
+.freshness .action { border-color: var(--warn-border); color: var(--warn-ink); }
+.freshness .action:hover { background: #fff; }
 .strip { border: 1px solid var(--hairline); background: var(--subtle); border-radius: 6px; padding: 14px 21px 10px; display: flex; flex-direction: column; gap: 6px; }
 .strip-head { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; font-size: 13px; color: var(--muted); }
 .strip-head strong { color: var(--ink); }

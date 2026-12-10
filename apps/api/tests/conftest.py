@@ -35,6 +35,9 @@ def client(synthetic):
     def fake_resolver(domain, title, user_agent, contact_email):
         return titles.get((domain, title))
 
-    app = create_app(settings, title_resolver=fake_resolver, frontend_dir=None)
+    def no_network(*args, **kwargs):   # the freshness tests bring their own lookup
+        raise AssertionError("the session client must not ask a wiki")
+
+    app = create_app(settings, title_resolver=fake_resolver, revision_lookup=no_network, frontend_dir=None)
     with TestClient(app) as c:
         yield c

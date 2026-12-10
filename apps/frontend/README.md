@@ -14,6 +14,11 @@ pasted into the box become underscores. Whenever an article loads, the box shows
 it is selected on focus, so typing, pasting or → replaces it. The page then shows, top to
 bottom:
 
+* **Freshness**: when the wiki has edits newer than the data
+  (`/api/v2/pages/{d}/{id}/freshness`), an amber banner under the title gives
+  how many, when the latest was, and a link to the diff since the tracked
+  revision. Nothing is shown when the article is up to date or the wiki can't be
+  asked.
 * **The article**: title, wiki, links to the article and to this report, the
   number of sources cited now and removed, and a strip of edits per year over
   the article's tracked history (from `/timeline`).

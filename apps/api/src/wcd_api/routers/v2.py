@@ -4,7 +4,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Path, Query, Request
 
 from .. import models
-from ..queries import article, citations, lookup, pages, sources
+from ..queries import article, citations, freshness, lookup, pages, sources
 from ..queries import page_sources as page_sources_q
 
 router = APIRouter(prefix="/api/v2")
@@ -31,6 +31,13 @@ def random_summary(request: Request, domain: str | None = Query(None)):
 @router.get("/pages/{domain}/{page_id}/summary", response_model=models.PageSummaryResponse, tags=["pages"])
 def page_summary(request: Request, domain: str, page_id: int = Path(..., ge=1)):
     return pages.get_summary(_db(request), domain, page_id)
+
+
+@router.get("/pages/{domain}/{page_id}/freshness", response_model=models.PageFreshnessResponse, tags=["pages"])
+def page_freshness(request: Request, domain: str, page_id: int = Path(..., ge=1)):
+    """Has the article been edited on the wiki since the newest revision in the database?"""
+    return freshness.get_freshness(_db(request), domain, page_id, lookup=request.app.state.revision_lookup,
+                                   cache=request.app.state.freshness_cache)
 
 
 @router.get("/pages/{domain}/{page_id}/timeline", response_model=models.PageTimelineResponse, tags=["pages"])
