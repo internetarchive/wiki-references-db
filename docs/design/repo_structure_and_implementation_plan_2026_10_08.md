@@ -1049,3 +1049,55 @@ The other hard-identifier unions (DOI, PMID, PMC, arXiv, Wikidata) are identical
 - **6a fuzzy boilerplate** (finding 4) and `strong_author_fuzzy` (finding 3) are unchanged.
 - **Container entries without DOIs**, such as Oxford Companion entries cited by ISBN alone, still join.
 - **6b template mis-clusters.** Some remain (Andrews 2004).
+
+## 34. The first `--rematch-all` refresh, and a disk-full outage (2026-12-07)
+
+**What ran.** After §33 merged (#27, 92cbacc), refresh `20261201T1559Z` ran with `--rematch-all`.
+- It covered sync bundles from 2026-11-22T22:12Z to 2026-12-01T15:58Z and re-matched every page under the new rules.
+- It started 12-01 15:59Z and published 12-07 04:07Z, about 5.5 days elapsed. About 28 h of that was the wait between a failure and the timer resuming the run (below).
+- Result: 130,339,810 global sources, against 122,880,210 before. The extra sources are the splits from the 6c pass-3 rules, which last week's 6d-only evaluation (123,092,022) could not show.
+
+| Step | Time (s) | Note |
+|---|---|---|
+| stage0-load `--append` | 51,618 | First enwiki timing. 6.4× the full rebuild (8,042 s, §32) |
+| extract | 17,975 | |
+| dedup | 8,969 | |
+| load `--changes` | 10,196 | |
+| gate 3 | 8,485 | |
+| parts | 3,432 | |
+| denorm-export | 14,442 | |
+| ref-name-links | 16,068 | |
+| match 6a–6c, all pages | 87,944 | Bucket 144 ran out of memory (2.7 GiB) |
+| match-big | 5,175 | Redid bucket 144 alone |
+| match 6d | 10,978 | |
+| materialize, first attempt | 29,975 | Failed in 7c: disk full |
+| materialize, resumed | 88,282 | 7a 3,991, 7b 23,067, 7c 11,884, 7d 21,801, 7e 5,582, 7f 13,160, 7g 314, 7h 6,716 |
+| revision-stats | 6,954 | |
+| publish | about 13,300 | Copy the Parquet tier, serve from the primary, wait for the replica, switch back |
+
+**The outage (12-04 17:42Z – 21:47Z, about 4 h).** The site served no data for about four hours.
+- **Cause.** `replica.sh pause` stops replay on the replica for the whole refresh. Both clusters then kept WAL on the one `/app` disk: the primary's `wcd_replica` slot held 250 GB and the replica's `pg_wal` 198 GB.
+- **The guard.** At 17:06 free space fell to 144 GB, below the guard's 150 GB, and it resumed replay as designed.
+- **The failure.** Materialize 7c then spilled parallel-hash temp files while the replica was replaying. The disk filled at 17:42. The 7c query failed with `DiskFull`, and the replica's startup process died on `could not extend file` and shut the cluster down.
+- **Effect.** The API kept serving the dashboard page, but every data request failed (no server on port 5433).
+- **Recovery.** I restarted the replica at 21:30Z. It replayed from its last restart point (12-01) and accepted connections at 21:47Z.
+- **Mixed data.** From then until the publish, the site showed a mix of new and old data: 7a and 7b rewritten, 7c onward old. The guard had already unfrozen it at 17:06.
+- **Resume.** Once the replica caught up, WAL fell back and 799 GB was free. The Saturday 22:00 timer resumed the failed run at materialize, which re-ran from 7a. A watcher that was to resume it found the lock held and exited.
+
+**Lessons.**
+- **Pausing is costly for heavy refreshes.** It makes a heavy refresh hold its whole WAL on the shared disk: about 450 GB by mid-materialize on this run.
+- **The guard acts too late.** Its threshold is checked against free space, but 7c alone peaked at about 450 GB, so resuming at 150 GB cannot prevent the failure.
+- **For a re-match, don't pause.** Run unpaused and accept partly updated public data during the run (SCA-705). For ordinary weekly refreshes, pausing is still fine at today's sizes.
+- **Lasting fix.** Put the replica on its own disk or VM. With the replica on its own VM, the WAL kept during a pause sits on the replica's disk, not the primary's.
+- **Also worth adding.** A `temp_file_limit` on the primary, so a spill fails one query before it fills the disk.
+
+**Decisions taken without asking.**
+- Restarted the replica as soon as 442 GB was free.
+- Let the timer's run resume the refresh rather than starting one by hand. The user said afterwards that a missed week is fine, and that a manual run isn't needed after a spill-over.
+- Deleted `data/work/eval6d` (11 GB) after the §33 evaluation.
+
+**Open.**
+- **stage0-load `--append`** took 51,618 s against 8,042 s for a full rebuild. It needs profiling before ordinary refreshes depend on it.
+- **Bucket 144** runs out of memory in the parallel match step on every full run; match-big recovers it.
+- **materialize after a re-match** took 24.5 h, against 15.2 h projected in §32. 7b (23,067 s) and 7d (21,801 s) rewrite their whole tables.
+- **Replica placement** (own disk or VM) and `temp_file_limit`, as above.
