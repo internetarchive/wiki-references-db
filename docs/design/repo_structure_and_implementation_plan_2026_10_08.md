@@ -1139,3 +1139,29 @@ Two follow-ups came after: the report pages in the same style, and a toggle betw
 **Open.**
 - **Mis-merges:** testing surfaced a source on Easter Island that merges two Hunt 2006 papers. That is SCA-697, one of the matching tickets SCA-697 to SCA-705 from the audit's remaining findings.
 - **Wikitext view gaps:** the view has no sort and no search. Removed strings are listed per removed source, paged five sources at a time.
+
+## 36. Freshness: has the article been edited since the data? (2026-12-10)
+
+**Why.** The user asked for the article page to say when the article has been edited on the wiki since the database's copy, with the answer cached until the next data refresh.
+
+**What landed** (branch `freshness`):
+- **Endpoint:** `GET /api/v2/pages/{d}/{id}/freshness` (`proposed_api.md`). It looks up the page's newest tracked revision, then makes one MediaWiki call for the revisions back to it.
+- **Lookup:** pluggable, like the title resolver.
+- **Cache:** per process (`FreshnessCache`). "Edited since" is kept until a refresh changes the tracked revision; "up to date" for `API_FRESHNESS_TTL_SECONDS`.
+- **Banner:** amber, on the article page (`proposed_frontend.md` §8).
+
+**Verification.**
+- **Tests:** unit tests for the cache and the MediaWiki call; endpoint tests on the synthetic database with a fake wiki. Both API tiers pass (27).
+- **Live, through a local API with the production settings:**
+  - Maze game: 4 edits since 1 Nov 2026, all after the 1 Dec refresh cut. The repeat request came from the cache. The banner shows.
+  - Easter Island: up to date, no banner.
+
+**Decisions taken without asking.**
+- **Only "edited since" is cached until the refresh.** An "up to date" answer can become wrong with the next edit, so it is reused for an hour, not until the refresh.
+- **The cache is per worker.** It is in memory in each API worker (8 in production). The replica is read-only, so there is nowhere shared to write without new infrastructure. At worst each worker asks the wiki once per page per refresh, or per hour for pages that are up to date.
+- **Edits are counted only up to 50.** That keeps it to one request.
+- **On failure, nothing is shown.** When the wiki can't be asked, the page shows no banner rather than a guess.
+
+**Open.**
+- A shared cache, if wiki traffic ever matters.
+- The banner could also offer to queue the page for an early re-extract, once there is a per-page refresh path.

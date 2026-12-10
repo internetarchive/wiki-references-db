@@ -49,6 +49,30 @@ All Group 2 responses share a header block: `domain, page_id, page_title, page_n
 Header + `latest_revision {rev_id, timestamp, reference_count, citation_type_breakdown[{citation_type,count}], top_templates[{template_name,count}]}` + `source_profile {total_citation_uses, format_breakdown, source_kind_breakdown, summary}`.
 **Serving**: `page_summary_cache` ⋈ `page_metadata` — pure Postgres. **Rebuild** (Stage 7h): DuckDB over `revisions`, `citation_history`, `citation_instances_denorm`, `global_source_scores`.
 
+##### `GET /api/v2/pages/{domain}/{page_id}/freshness` *(2026-12-10)*
+Has the article been edited on the wiki since the newest revision in the database?
+
+**Response:**
+- `tracked_revision_id` and `tracked_timestamp`: the newest revision in the database;
+- `wiki_revision_id` and `wiki_timestamp`: the latest revision on the wiki;
+- `edited_since`;
+- `edits_since`: counted up to 50, with `edits_since_more` when there are more;
+- `page_missing`: the page no longer exists on the wiki;
+- `checked_at` and `cached`.
+
+**Serving:**
+- One `revisions` lookup in the database.
+- Then one MediaWiki API call, with the User-Agent and contact of the title lookup: `prop=revisions&pageids=…&rvend=<tracked timestamp>&rvlimit=51`.
+- The domain must already be in `domains`, so the API only ever asks wikis it tracks.
+- The lookup is pluggable (`create_app(revision_lookup=…)`), so tests never touch the network.
+
+**Cache:** per API process.
+- An "edited since" answer is kept until the next data refresh. It is keyed by the page's newest tracked revision, so a refresh that brings in the edits changes the key.
+- An "up to date" answer is reused for `API_FRESHNESS_TTL_SECONDS` (3600), since the next edit can make it stale.
+- Each of the API's workers keeps its own cache.
+
+**Errors:** 404 for an unknown page; 503 when the wiki cannot be asked.
+
 ##### `GET /api/v2/pages/{domain}/{page_id}/timeline`
 Header + `points[]`, one per revision (including zero-citation revisions):
 

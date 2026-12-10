@@ -156,6 +156,12 @@ The sections above planned the port of UVA's dashboard. The page has since been 
 - **Interface:** small sans-serif text with an icon. That covers actions (outlined chips), disclosures (toggles with a chevron that turns), dates and counts.
 - **Look:** Wikipedia's blues and serif headings, with a site bar and panels on a grey canvas.
 
+**Freshness.**
+- After an article loads, the page asks `/freshness` whether the wiki has edits newer than the data.
+- If it does, an amber banner under the title says so: "Edited 4 times on Wikipedia since this report was updated. Latest edit 7 Dec 2026; this report covers revisions up to 1 Nov 2026." It links to the diff from the tracked revision to the current one.
+- A deleted page gets its own line.
+- Up to date, or the wiki unreachable: nothing is shown.
+
 **Lookup.** In the empty URL box, → fills in `https://en.wikipedia.org/wiki/`. Spaces typed or pasted become underscores.
 
 **Two views of the list** (a toggle; `?view=wikitext` in links):
