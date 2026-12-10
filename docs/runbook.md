@@ -491,9 +491,24 @@ uv run wcd refresh --domain D --sync-dir $SYNC/recentchanges --sync-meta $SYNC/m
 * **After a matcher change.** `--rematch-all` (or `run_weekly.sh --rematch-all`)
   re-runs 6a–6c for every bucket (`match --force`) and materializes every page,
   instead of only the refresh's page set. This applies the new rules everywhere
-  in the same run as the refresh: about 25 h for 6a–6c and 15 h for
-  materialize on enwiki. The refresh records the option in
-  `refreshes/<id>/options.json`, so a resumed run keeps it.
+  in the same run as the refresh. On enwiki (plan §34) that was 24.4 h for 6a–6c
+  and 24.5 h for materialize, about 5.5 days elapsed in all. The refresh records
+  the option in `refreshes/<id>/options.json`, so a resumed run keeps it.
+
+  Its disk use is far above an ordinary refresh's. On a single-disk host:
+  * **Run it with the replica unpaused**: leave out `--before` (unset
+    `REFRESH_BEFORE` for the run). A paused replica keeps all of the refresh's
+    WAL on the shared disk: 450 GB by mid-materialize on enwiki. The public data
+    then changes as the refresh writes, rather than all at once at publish.
+  * **Check free space before materialize**: about 800 GB. 7c alone spilled
+    about 450 GB (a 220 GB CSV plus Postgres hash batches).
+  * **After a disk-full failure**, the replica may have stopped too: its replay
+    fails on `could not extend file` and the cluster shuts down, and the API's
+    data requests fail. Free space (the replica's own WAL is released once it
+    has caught up), then `sudo pg_ctlcluster 17 replica start`. It replays from
+    its last restart point before it accepts connections, which took 17 minutes
+    on 2026-12-04. Then resume the refresh with the same command; the failed
+    step re-runs from its start.
 * **Schedule.** A systemd timer runs `run_weekly.sh` weekly (unit below).
   Nothing committed since the last refresh: it exits without doing anything.
 
@@ -535,7 +550,14 @@ the refresh writes. `scripts/serving/replica.sh`:
   pg_wal_replay_pause(), pg_wal_replay_resume()` to the refresh's role, on the
   primary and in the WCD database (`pg_proc` is per database). On the
   primary, `wal_compression = lz4` and `max_slot_wal_keep_size` bound the WAL.
-  The replica can move to its own VM unchanged (point `REPLICA_URL` at it).
+  On one disk, keep that bound and `SERVING_MIN_FREE_GB` well under the free
+  space a heavy refresh needs. 600 GB and 150 GB did not prevent the 2026-12-04
+  outage (plan §34). The guard acts on free space, while materialize's own
+  spill needs hundreds of GB at once.
+* Moving the replica to its own VM takes changes to `replica.sh`: publish
+  hard-links the snapshot locally, the guard reads local free space, and the
+  API is restarted with a local `systemctl`. `docs/design/proposed_hosting.md`
+  (provisional) lists them.
 
 `packages/pipeline/tests/test_refresh_ci.py` checks that this refresh gives
 exactly the full build's output on the ci fixture;
