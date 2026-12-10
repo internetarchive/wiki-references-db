@@ -146,6 +146,13 @@ kbd {
 .filter[aria-pressed="true"] span { color: #dbe6fb; }
 .controls label { font-size: 13px; color: var(--muted); margin-left: 10px; }
 .controls select { height: 34px; border: 1px solid var(--border-strong); border-radius: 6px; font-size: 14px; padding: 0 8px; background: #fff; }
+.view-toggle { display: inline-flex; border: 1px solid var(--border-strong); border-radius: 999px; padding: 2px; background: var(--subtle); margin-right: 8px; }
+.view {
+  min-height: 30px; padding: 0 14px; border: 0; border-radius: 999px; background: transparent; color: var(--muted);
+  font-size: 14px; cursor: pointer;
+}
+.view:hover { color: var(--ink); }
+.view[aria-pressed="true"] { background: #fff; color: var(--accent-strong); font-weight: 600; box-shadow: 0 1px 2px rgba(32, 33, 34, 0.18); }
 .legend { display: flex; flex-wrap: wrap; gap: 18px; font-size: 12px; color: var(--muted); padding: 0 4px; }
 .legend span { display: inline-flex; align-items: center; gap: 6px; }
 .swatch { display: inline-block; width: 22px; height: 8px; border-radius: 4px; background: var(--bar); }
@@ -261,6 +268,37 @@ a.bar-mark:hover, a.bar-mark:focus { outline: 2px solid var(--link-hover); outli
 .cited-by .action { margin-top: 2px; border-color: var(--shared-line); color: var(--shared); }
 .cited-by .action:hover { background: #fff; }
 
+/* the wikitext view: a compact entry per string, the wikitext first */
+.entry {
+  background: var(--surface); border: 1px solid var(--border-soft); border-left: 4px solid var(--accent); border-radius: var(--radius);
+  box-shadow: var(--shadow); padding: 12px 16px 14px; display: flex; flex-direction: column; gap: 8px; min-width: 0;
+}
+.entry.is-removed { border-left-color: var(--bar-removed); background: var(--subtle); }
+.entry .card-num { min-width: 26px; height: 26px; font-size: 12px; }
+.entry-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.entry-name { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+.entry-head .badge.is-shared:hover { text-decoration: none; filter: brightness(1.08); }
+.entry .form-actions { align-items: center; }
+.entry .tpl { flex-basis: 100%; order: 3; }
+.entry .tpl:not([open]) { flex-basis: auto; order: 0; }
+.entry-source { font-size: 13px; color: var(--muted); margin-left: auto; }
+#current-list:has(.entry), #removed-list:has(.entry) { gap: 10px; }
+
+/* the removed section: one toggle, folded by default */
+.removed-toggle {
+  display: inline-flex; align-items: center; gap: 10px; align-self: flex-start; padding: 8px 16px 8px 12px; cursor: pointer;
+  border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--surface); color: var(--ink);
+  font-family: var(--serif); font-size: 21px;
+}
+.removed-toggle:hover { border-color: var(--accent); background: var(--accent-soft); }
+.removed-toggle .icon { width: 20px; height: 20px; color: var(--accent-strong); transition: transform 0.15s ease; transform: rotate(-90deg); }
+.removed-toggle[aria-expanded="true"] .icon { transform: none; }
+.removed-count {
+  font-family: var(--sans); font-size: 13px; font-weight: 600; color: var(--muted); background: var(--hairline);
+  border-radius: 999px; padding: 1px 9px;
+}
+.removed-count:empty { display: none; }
+
 .list-status { margin: 0; font-size: 14px; color: var(--muted); }
 
 /* "show more": a full-width bar, so it is not missed at the end of a long list */
@@ -272,7 +310,6 @@ a.bar-mark:hover, a.bar-mark:focus { outline: 2px solid var(--link-hover); outli
 .more .icon { width: 20px; height: 20px; }
 .more-left { font-weight: 400; color: var(--muted); font-size: 13px; }
 .removed-head { margin-top: 18px; padding: 16px 4px 0; border-top: 2px dashed var(--border); display: flex; flex-direction: column; gap: 4px; }
-.removed-head h4 { font-family: var(--serif); font-size: 22px; font-weight: 400; color: var(--ink); }
 .removed-head p { margin: 0; font-size: 14px; color: var(--muted); }
 
 /* -- metrics ----------------------------------------------------------------------- */
@@ -358,4 +395,7 @@ a.bar-mark:hover, a.bar-mark:focus { outline: 2px solid var(--link-hover); outli
   .tpl th, .tpl td { padding: 0; border: 0; white-space: normal; }
   .tpl-find { text-align: left; margin-top: 4px; }
   .controls label { margin-left: 0; }
+  .view-toggle { margin-right: 0; flex-basis: 100%; justify-content: center; }
+  .view { flex: 1; }
+  .entry-source { margin-left: 0; }
 }

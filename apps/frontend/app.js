@@ -7,7 +7,7 @@
 // The page builds its DOM with createElement/textContent only (no HTML strings).
 const API_BASE = "/api/v2";
 const DEFAULT_DOMAIN = "en.wikipedia.org";
-const PAGE_SIZE = { current: 10, removed: 5 };
+const PAGE_SIZE = { current: 10, removed: 5, wikitext: 25 };
 const WIKI_PREFIX = "https://en.wikipedia.org/wiki/";
 const CITED_BY_PREVIEW = 3;
 
@@ -42,8 +42,10 @@ const state = {
   pageId: null,
   status: "all",
   sort: "longest",
+  view: "sources",      // "sources": one card per source; "wikitext": one entry per wikitext string
+  removedOpen: false,   // the removed section is folded until opened
   span: null, // [first, latest] Date of the page's revisions: the bars' shared timeline
-  lists: { current: { offset: 0, total: 0, token: 0 }, removed: { offset: 0, total: 0, token: 0 } },
+  lists: { current: { offset: 0, total: 0, shown: 0, token: 0 }, removed: { offset: 0, total: 0, shown: 0, token: 0, loaded: false } },
 };
 
 // ---------------------------------------------------------------------------
@@ -209,14 +211,27 @@ async function loadArticle(domain, pageId) {
   document.title = `${summary.page_title || `Page ${pageId}`} · Wikipedia Citations Database`;
   window.history.replaceState({}, "", reportUrl({ domain, page_id: state.pageId, ...extraParams() }));
   setStatus("");
-  applyFilter();
-  await Promise.all([loadSources("current", false), loadSources("removed", false)]);
+  state.lists.removed.loaded = false;
+  applyFilter();   // loads the removed list too, if its section is open
+  await Promise.all([loadSources("current", false), state.view === "wikitext" ? loadCounts() : null]);
+}
+
+// the counts of sources (the header and the filters): the source list carries them; the
+// wikitext view asks for them on their own
+async function loadCounts() {
+  try {
+    const result = await fetchJson(`${pagePath(state.domain, state.pageId, "sources")}?status=removed&limit=1`);
+    renderCounts(result.counts);
+  } catch (_) {
+    // the counts stay "–"
+  }
 }
 
 function extraParams() {
   const out = {};
   if (state.status !== "all") out.status = state.status;
   if (state.sort !== "longest") out.sort = state.sort;
+  if (state.view !== "sources") out.view = state.view;
   return out;
 }
 
@@ -265,13 +280,34 @@ function renderStrip(summary, timeline) {
 // ---------------------------------------------------------------------------
 
 function applyFilter() {
+  const wikitext = state.view === "wikitext";
   document.querySelectorAll(".filter").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.status === state.status)));
+  document.querySelectorAll(".view").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.view === state.view)));
+  $("sources-title").textContent = wikitext ? "Wikitext on this article" : "Sources on this article";
+  if (wikitext) {
+    $("sources-desc").textContent = "Each wikitext string that cites something, as it is written on the page, most recently seen first.";
+  } else {
+    $("sources-desc").textContent = "Each source with the wikitext that cites it and its time on the page. Bars share the timeline above.";
+  }
+  $("legend").classList.toggle("hidden", wikitext);
   $("current-block").classList.toggle("hidden", state.status === "removed");
   $("removed-block").classList.toggle("hidden", state.status === "current");
-  // the sort menu orders current sources; removed ones are always by how long they lasted
+  // the sort menu orders current sources; removed ones are always by how long they lasted, and
+  // the wikitext view lists strings most recently seen first
   $("sort").value = state.sort;
-  $("sort").classList.toggle("hidden", state.status === "removed");
-  $("sort-label").classList.toggle("hidden", state.status === "removed");
+  const noSort = state.status === "removed" || wikitext;
+  $("sort").classList.toggle("hidden", noSort);
+  $("sort-label").classList.toggle("hidden", noSort);
+  // removed sources are folded unless opened, or unless they are all that is shown
+  const open = state.removedOpen || state.status === "removed";
+  $("removed-body").classList.toggle("hidden", !open);
+  $("removed-summary").classList.toggle("hidden", !open);
+  $("removed-toggle").setAttribute("aria-expanded", String(open));
+  $("removed-toggle").classList.toggle("hidden", state.status === "removed");
+  if (open && state.domain && !state.lists.removed.loaded) {
+    state.lists.removed.loaded = true;
+    loadSources("removed", false);
+  }
 }
 
 async function loadSources(status, append) {
@@ -280,13 +316,19 @@ async function loadSources(status, append) {
   const container = $(`${status}-list`);
   const statusLine = $(`${status}-status`);
   const more = $(`${status}-more`);
+  const wikitext = state.view === "wikitext";
   if (!append) {
     list.offset = 0;
+    list.shown = 0;
     container.replaceChildren();
-    statusLine.textContent = "Loading sources…";
+    statusLine.textContent = wikitext ? "Loading wikitext…" : "Loading sources…";
     more.classList.add("hidden");
   }
   more.disabled = true;
+  if (wikitext && status === "current") {
+    await loadCurrentWikitext(list, token, container, statusLine, more);
+    return;
+  }
   // removed sources: longest-lasting first, single-revision ones (probably reverted at once) last;
   // the sort menu orders the current sources
   const sort = status === "removed" ? "lasted" : state.sort;
@@ -295,7 +337,12 @@ async function loadSources(status, append) {
     const result = await fetchJson(`${pagePath(state.domain, state.pageId, "sources")}?${query}`);
     if (token !== list.token) return;
     renderCounts(result.counts);
-    result.sources.forEach((source, i) => container.append(renderSource(source, list.offset + i + 1)));
+    if (wikitext) {
+      // removed sources in the wikitext view: every string each one was cited with, latest first
+      result.sources.forEach((source) => sourceWikitextEntries(source).forEach((entry) => container.append(entry(++list.shown))));
+    } else {
+      result.sources.forEach((source, i) => container.append(renderSource(source, list.offset + i + 1)));
+    }
     list.offset += result.sources.length;
     list.total = result.total;
     statusLine.textContent = result.total
@@ -315,7 +362,30 @@ async function loadSources(status, append) {
   }
 }
 
+// the wikitext view's current list: the strings in the latest revision (/citations), paged
+async function loadCurrentWikitext(list, token, container, statusLine, more) {
+  const query = new URLSearchParams({ limit: String(PAGE_SIZE.wikitext), offset: String(list.offset) });
+  try {
+    const result = await fetchJson(`${pagePath(state.domain, state.pageId, "citations")}?${query}`);
+    if (token !== list.token) return;
+    result.citations.forEach((c) => container.append(citationEntry(c, ++list.shown)));
+    list.offset += result.citations.length;
+    list.total = result.citation_count;
+    statusLine.textContent = result.citation_count ? "" : "No wikitext cites anything in the latest revision.";
+    const left = result.citation_count - list.offset;
+    more.replaceChildren(icon("chevron"), el("span", {
+      text: `Show ${fmtInt(Math.min(left, PAGE_SIZE.wikitext))} more wikitext strings`,
+    }), el("span", { class: "more-left", text: `${fmtInt(left)} left` }));
+    more.classList.toggle("hidden", left <= 0 || !result.citations.length);
+  } catch (error) {
+    if (token === list.token) statusLine.textContent = error.message || "Unable to load the wikitext.";
+  } finally {
+    if (token === list.token) more.disabled = false;
+  }
+}
+
 function renderCounts(counts) {
+  $("removed-count").textContent = fmtInt(counts.removed);
   $("count-current").textContent = fmtInt(counts.current);
   $("count-removed").textContent = fmtInt(counts.removed);
   document.querySelectorAll("[data-count]").forEach((s) => (s.textContent = fmtInt(counts[s.dataset.count])));
@@ -562,6 +632,74 @@ function renderForms(source, forms, lead) {
 }
 
 // ---------------------------------------------------------------------------
+// the wikitext view: one compact entry per string, the wikitext first
+// ---------------------------------------------------------------------------
+
+function wikitextEntry(index, { label, name, when, wikitext, templates, sha1, others, source, removed = false }) {
+  const head = el("div", { class: "entry-head" },
+    el("span", { class: "card-num", text: String(index), "aria-hidden": "true" }),
+    el("span", { class: "form-tag", text: label }));
+  if (name) head.append(el("code", { class: "entry-name", text: `name="${name}"` }));
+  head.append(el("span", { class: "form-when", text: when }));
+  if (others > 0 && sha1) {
+    const a = link(`On ${plural(others, "other article")}`, `/citations/${sha1}/pages?${new URLSearchParams({ domain: state.domain, page_id: state.pageId })}`,
+      { cls: "badge is-shared" });
+    head.append(a);
+  }
+  const entry = el("article", { class: `entry${removed ? " is-removed" : ""}` }, head,
+    el("pre", { class: "wt", text: wikitext || "(text unavailable)" }));
+  const foot = el("div", { class: "form-actions" });
+  if (sha1) {
+    const q = new URLSearchParams({ domain: state.domain, page_id: state.pageId });
+    foot.append(action("Revisions", `/citations/${sha1}?${q}`, "history"), action("Pages", `/citations/${sha1}/pages?${q}`, "pages"));
+  }
+  if (templates?.length) foot.append(renderTemplates(templates, false));
+  if (source?.title) {
+    const s = el("span", { class: "entry-source" }, "Source: ");
+    s.append(source.href ? link(source.title, source.href) : source.title);
+    foot.append(s);
+  }
+  entry.append(foot);
+  return entry;
+}
+
+const sourcePagesUrl = (gid) => `/sources/${encodeURIComponent(gid)}/pages?${new URLSearchParams({ domain: state.domain, page_id: state.pageId })}`;
+
+// a string in the latest revision (an item of /citations)
+function citationEntry(c, index) {
+  const part = (c.parts || []).find((p) => p.global_source_id) || {};
+  return wikitextEntry(index, {
+    label: CITATION_TYPE_LABELS[c.citation_type] || c.citation_type,
+    name: c.reference_name,
+    when: `since ${fmtMonth(c.first_seen?.revision_timestamp)} · in ${plural(c.appearance_count, "revision")}`,
+    wikitext: c.reference_normalized,
+    templates: c.templates,
+    sha1: c.normalized_sha1,
+    others: (c.other_articles || []).length,
+    source: part.global_source_id ? {
+      title: part.title || [part.author_key, part.year].filter(Boolean).join(" ") || "untitled source",
+      href: sourcePagesUrl(part.global_source_id),
+    } : null,
+  });
+}
+
+// a removed source's strings, latest first: functions of the running entry number
+function sourceWikitextEntries(source) {
+  const forms = [...(source.forms || [])].sort((a, b) => (b.last_seen || "").localeCompare(a.last_seen || ""));
+  return forms.map((f) => (index) => wikitextEntry(index, {
+    label: f.label === "Earlier form" ? "Removed" : `${f.label}, removed`,
+    name: f.reference_name,
+    when: `${fmtMonth(f.first_seen)} – ${fmtMonth(f.last_seen)}`,
+    wikitext: f.wikitext,
+    templates: f.templates,
+    sha1: f.normalized_sha1,
+    others: 0,
+    removed: true,
+    source: source.title ? { title: source.title, href: sourcePagesUrl(source.global_source_id) } : null,
+  }));
+}
+
+// ---------------------------------------------------------------------------
 // metrics
 // ---------------------------------------------------------------------------
 
@@ -740,6 +878,23 @@ document.querySelectorAll(".filter").forEach((button) => {
   });
 });
 
+document.querySelectorAll(".view").forEach((button) => {
+  button.addEventListener("click", () => {
+    if (state.view === button.dataset.view) return;
+    state.view = button.dataset.view;
+    window.history.replaceState({}, "", reportUrl({ domain: state.domain, page_id: state.pageId, ...extraParams() }));
+    state.lists.removed.loaded = false;
+    $("removed-list").replaceChildren();
+    applyFilter();
+    if (state.domain) loadSources("current", false);
+  });
+});
+
+$("removed-toggle").addEventListener("click", () => {
+  state.removedOpen = !state.removedOpen;
+  applyFilter();
+});
+
 $("sort").addEventListener("change", () => {
   state.sort = $("sort").value;
   window.history.replaceState({}, "", reportUrl({ domain: state.domain, page_id: state.pageId, ...extraParams() }));
@@ -753,6 +908,7 @@ window.addEventListener("DOMContentLoaded", () => {
   const params = new URLSearchParams(window.location.search);
   if (["all", "current", "removed"].includes(params.get("status"))) state.status = params.get("status");
   if (["longest", "uses", "recent"].includes(params.get("sort"))) state.sort = params.get("sort");
+  if (params.get("view") === "wikitext") state.view = "wikitext";
   applyFilter();
   let domain = params.get("domain");
   let pageId = params.get("page_id");

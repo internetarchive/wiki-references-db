@@ -44,8 +44,18 @@ bottom:
     articles" box naming the first three and linking to the full list (nothing
     is shown when no other article cites it).
 
-  Removed sources follow in their own section, dashed, with their last
+  Removed sources follow in their own folded section, greyed, with their last
   wikitext.
+* **By source / By wikitext**: a toggle above the list (`?view=wikitext` in
+  links). "By wikitext" drops the source cards for one compact entry per
+  wikitext string in the latest revision (`/api/v2/pages/{d}/{id}/citations`,
+  most recently seen first): its type, ref name, since when and in how many
+  revisions, the wikitext itself, Revisions / Pages links, its template
+  parameters (folded) and the source it was matched to. Removed sources list each
+  string they were cited with. The source counts in the filters are unchanged.
+* **Removed sources are folded** in both views under a "Removed from the article
+  (N)" toggle, and load when it is first opened. The Removed filter shows them
+  open.
 * **Article metrics**: references over time (an inline SVG from `/timeline`),
   the largest changes (diff links), citation types and templates in the latest
   revision, and source kinds (from `/summary`).

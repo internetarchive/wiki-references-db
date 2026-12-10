@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Wikipedia Citations Database</title>
-    <link rel="stylesheet" href="/static/article.css?v=v5-20261210" />
+    <link rel="stylesheet" href="/static/article.css?v=v6-20261210" />
   </head>
   <body>
     <div class="site-bar">
@@ -80,9 +80,13 @@
             <div class="section-head">
               <div>
                 <h3 id="sources-title">Sources on this article</h3>
-                <p>Each source with the wikitext that cites it and its time on the page. Bars share the timeline above.</p>
+                <p id="sources-desc">Each source with the wikitext that cites it and its time on the page. Bars share the timeline above.</p>
               </div>
               <div class="controls">
+                <div class="view-toggle" role="group" aria-label="View">
+                  <button type="button" class="view" data-view="sources" aria-pressed="true">By source</button>
+                  <button type="button" class="view" data-view="wikitext" aria-pressed="false">By wikitext</button>
+                </div>
                 <button type="button" class="filter" data-status="all" aria-pressed="true">All <span data-count="all"></span></button>
                 <button type="button" class="filter" data-status="current" aria-pressed="false">Current <span data-count="current"></span></button>
                 <button type="button" class="filter" data-status="removed" aria-pressed="false">Removed <span data-count="removed"></span></button>
@@ -94,7 +98,7 @@
                 </select>
               </div>
             </div>
-            <div class="legend">
+            <div id="legend" class="legend">
               <span><span class="swatch"></span>On the page</span>
               <span><span class="tick"></span>Converted to short-form citations</span>
               <span><span class="swatch is-removed"></span><span class="tick is-removed"></span>Removed</span>
@@ -109,12 +113,19 @@
 
             <div id="removed-block" class="source-list">
               <div class="removed-head">
-                <h4>Removed from the article</h4>
+                <button id="removed-toggle" type="button" class="removed-toggle" aria-expanded="false" aria-controls="removed-body">
+                  <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg>
+                  <span>Removed from the article</span>
+                  <span id="removed-count" class="removed-count"></span>
+                </button>
                 <p id="removed-summary"></p>
               </div>
-              <div id="removed-list" class="source-list"></div>
-              <p id="removed-status" class="list-status" aria-live="polite"></p>
-              <button id="removed-more" type="button" class="btn more hidden"></button>
+              <!-- folded until opened (or the Removed filter is chosen); its list loads on first open -->
+              <div id="removed-body" class="source-list hidden">
+                <div id="removed-list" class="source-list"></div>
+                <p id="removed-status" class="list-status" aria-live="polite"></p>
+                <button id="removed-more" type="button" class="btn more hidden"></button>
+              </div>
             </div>
           </section>
 
@@ -154,6 +165,6 @@
       </main>
     </div>
 
-    <script src="/static/app.js?v=v5-20261210" defer></script>
+    <script src="/static/app.js?v=v6-20261210" defer></script>
   </body>
 </html>
