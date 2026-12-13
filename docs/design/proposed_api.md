@@ -165,12 +165,12 @@ v1 shape without `web_resource_id` (the URL is the key); each referencing citati
 
 | v1 path | v2 path |
 |---|---|
-| `/api/v1/article?url=` | `/api/v2/article?url=` (`document_id` dropped; `domain` added) |
+| `/api/v1/article?url=` | `/api/v2/article?url=` (`document_id` and the inline `revisions` list dropped; `domain` added; revisions are paged by `/revisions`) |
 | `/api/v1/article/{page_id}/revisions` | `/api/v2/pages/{domain}/{page_id}/revisions` |
 | `/api/v1/article/{page_id}/citations` | `/api/v2/pages/{domain}/{page_id}/citations` |
 | `/api/v1/citation/{record_sha1}` | `/api/v2/citations/{normalized_sha1}` |
 | `/api/v1/citation/{record_sha1}/history` | `/api/v2/citations/{normalized_sha1}/history` |
-| `/api/v1/template/{id}/report` | `/api/v2/templates/{id}/report` |
+| `/api/v1/template/{id}/report` | `/api/v2/templates/report?domain=&template={name}` (v1 ids translated by name through `API_LEGACY_TEMPLATE_IDS`) |
 | `/api/v1/web_resource?url=` | `/api/v2/web-resources?url=` |
 | — | `/api/v2/pages/random/summary`, `/pages/{d}/{id}/summary`, `/timeline`, `/top-sources`, `/sources/{id}/pages`, `/sources/{id}` |
 

@@ -1165,3 +1165,15 @@ Two follow-ups came after: the report pages in the same style, and a toggle betw
 **Open.**
 - A shared cache, if wiki traffic ever matters.
 - The banner could also offer to queue the page for an early re-extract, once there is a per-page refresh path.
+
+## 37. `legacy/` deleted (2026-12-13)
+
+**What.** The frozen v1 Flask app (`legacy/`: `api_v1.py`, `explorer.py`, `templates/`, `openapi.yaml`, `models.py`, `app.py`) is deleted, as planned at cutover (§§4–5, 26). The site has been served by `wcd-api` since cutover, and nothing in the repository imported or ran the directory.
+
+**What replaces it.** The seven `/api/v1` endpoints are aliases over the v2 handlers (`apps/api/src/wcd_api/routers/v1.py`, with the `V1…` response models); `/api/v1/docs`, `/api/v1/openapi.json` and the six `/explorer/…` routes redirect (`wcd_api/legacy.py`) to FastAPI's docs and to the dashboard and its report pages; FastAPI generates the OpenAPI document. The code remains in git history.
+
+**Recorded on the way.** v1 `/article` returned every revision inline; the alias does not (only `revision_count` and `latest_revision_id`), which was undocumented. It is now noted in `proposed_api.md`'s migration table and the alias module. That table's template-report row is corrected to the named form of §26. README, AGENTS.md and the runbook no longer mention the directory.
+
+**Verified.** `grep` finds no remaining reference to the directory outside the design history; the fast test tier passes (355 passed, 154 skipped: no Postgres in that run). No test referred to `legacy/`.
+
+**Open.** Retiring the v1 aliases, the explorer redirects and `API_LEGACY_TEMPLATE_IDS` (§26). The template-id table has to be exported from the v1 database before that database is shut down, if it has not been already.
