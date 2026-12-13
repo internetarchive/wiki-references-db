@@ -21,7 +21,6 @@ directly.
 | `apps/frontend/` | Dashboard: plain HTML/JS/CSS, no build step, served by the API at `/` | Yes |
 | `rust/wikidata-refs/` | Stage 1 for a Wikibase wiki: reference events from bundles of entity revisions. Its two staging tables are `wcd_schema.staging.WIKIBASE_SCHEMAS`; `tests/schema.json` is the Rust copy, held in step by `packages/schema/tests/test_wikidata_refs_schema_parity.py` | Yes |
 | `packages/extractor/`, `packages/normalizer/`, `rust/revisionchest/` | **Git submodules** (internetarchive repos) | Commit inside the submodule first; see skill `wcd-submodules` |
-| `legacy/` | Frozen v1 Flask API and explorer | **No.** Deleted at v2 cutover |
 | `fixtures/` | Committed test inputs and goldens | Only through the regeneration commands in `fixtures/README.md` |
 | `docs/design/` | The design (`proposed_*.md`, decisions, implementation plan) | Update when behaviour changes |
 | `docs/runbook.md` | Build order, what each step owns, re-run units, serving | Update when a step's outputs or re-run behaviour change |

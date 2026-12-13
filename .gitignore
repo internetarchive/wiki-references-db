@@ -15,7 +15,7 @@ staging/
 sources/
 data/
 
-# legacy flask app
+# secrets file of the old v1 Flask app; kept ignored so a stray copy is never committed
 credentials.py
 
 # the API service environment (deploy/serve.env.example): holds the database password

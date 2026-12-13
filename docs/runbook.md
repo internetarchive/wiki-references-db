@@ -604,8 +604,7 @@ is all that is needed — nothing to re-initialise).
 
 **Serving during a full rebuild.** Build into a second database and a second
 Parquet directory, run the gates, then switch `DATABASE_URL` / `PARQUET_DIR`
-and restart the service. The v1 explorer (`legacy/`) stays on its own
-database until the cutover.
+and restart the service.
 
 ## Checks before announcing a build
 

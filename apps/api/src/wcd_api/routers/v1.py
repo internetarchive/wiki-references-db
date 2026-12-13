@@ -1,6 +1,7 @@
 """``/api/v1`` aliases: the v1 paths over the v2 handlers, with the domain
-defaulted (``API_DEFAULT_DOMAIN``, en.wikipedia.org). ``document_id`` is gone
-from ``/article``; ``appears_on_article`` is kept beside the new fields.
+defaulted (``API_DEFAULT_DOMAIN``, en.wikipedia.org). ``document_id`` and the
+inline ``revisions`` list are gone from ``/article`` (page through
+``/article/{page_id}/revisions`` instead); ``appears_on_article`` is kept beside the new fields.
 
 v1 also keeps ``citation_instance_id`` (a string), and its template ids are the
 v1 database's: ``wiki_template_id`` in responses and ``/template/{id}/report``
