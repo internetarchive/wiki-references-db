@@ -84,6 +84,32 @@ def test_titles_hashes_and_idempotence(engine, tmp_path):
     assert _rows(engine) == (pm, wr)
 
 
+def _versions(engine):
+    """Each row's ``xmin``: it changes only when the row is rewritten."""
+    with engine.connect() as con:
+        return (dict(con.execute(text("SELECT page_id, xmin::text FROM page_metadata")).fetchall()),
+                dict(con.execute(text("SELECT numeric_page_id, xmin::text FROM web_resources")).fetchall()))
+
+
+def test_unchanged_pages_are_not_rewritten(engine, tmp_path):
+    """A refresh lists mostly pages that are there already: those rows are left alone,
+    and a renamed or moved page is still updated."""
+    meta = tmp_path / "pages.parquet"
+    _metadata(meta, PAGES)
+    _load(engine, meta)
+    pm0, wr0 = _versions(engine)
+    changed = [(1, 0, "Plain (renamed)"), (2, 1, PAGES[1][2])] + PAGES[2:]
+    again = tmp_path / "again.parquet"
+    _metadata(again, changed)
+    _load(engine, again)
+    pm1, wr1 = _versions(engine)
+    assert {p for p in pm0 if pm0[p] != pm1[p]} == {1, 2}       # title, namespace
+    assert {p for p in wr0 if wr0[p] != wr1[p]} == {2}          # numeric_namespace_id
+    pm, wr = _rows(engine)
+    assert pm == [(pid, ns, title) for pid, ns, title in changed]
+    assert [(r[0], r[1]) for r in wr] == [(pid, ns) for pid, ns, _ in changed]
+
+
 def test_revisions_load_in_parallel_units_and_rerun_is_a_no_op(engine, tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(stage0, "REVISION_GROUP", 2048)
     con = duckdb.connect()

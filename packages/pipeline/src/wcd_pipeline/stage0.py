@@ -131,7 +131,13 @@ def load_pages(session: Session, path: str, domain: str, domain_id: int) -> int:
     ``COPY``'d into a temp table and upserted with two set-based
     ``INSERT … SELECT … ON CONFLICT`` statements (``url_hash`` is ``md5(url)``,
     as ``WebResource.compute_url_hash``). A page reported more than once in a
-    batch (overlapping ``sync`` files) is written once."""
+    batch (overlapping ``sync`` files) is written once.
+
+    In a refresh most pages are already there, unchanged: an update that would
+    change nothing is skipped (it would still write a new row version, and
+    usually new entries in every index). ``web_resources`` rows go in
+    ``url_hash`` order, so its 14 GB unique index (enwiki) is walked forwards
+    rather than at random."""
     con = _duckdb()
     cur = con.execute(
         f"SELECT page_id, ns, title FROM {metadata_source(path)} WHERE type = 'page' ORDER BY page_id"
@@ -156,7 +162,9 @@ def load_pages(session: Session, path: str, domain: str, domain_id: int) -> int:
                    SELECT DISTINCT ON (page_id) %s, page_id, page_title, page_namespace
                    FROM temp_pages WHERE page_id IS NOT NULL ORDER BY page_id
                    ON CONFLICT (domain_id, page_id)
-                   DO UPDATE SET page_title = EXCLUDED.page_title, page_namespace = EXCLUDED.page_namespace""",
+                   DO UPDATE SET page_title = EXCLUDED.page_title, page_namespace = EXCLUDED.page_namespace
+                   WHERE (page_metadata.page_title, page_metadata.page_namespace)
+                         IS DISTINCT FROM (EXCLUDED.page_title, EXCLUDED.page_namespace)""",
                 (domain_id,),
             )
             # Columns left out (instance_of_document, …) keep their values, as
@@ -166,11 +174,18 @@ def load_pages(session: Session, path: str, domain: str, domain_id: int) -> int:
                    SELECT url, md5(url), %s, page_id, page_namespace
                    FROM (SELECT DISTINCT ON (page_id) %s || page_id AS url, page_id, page_namespace
                          FROM temp_pages WHERE page_id IS NOT NULL ORDER BY page_id) p
+                   ORDER BY md5(url)
                    ON CONFLICT (url_hash) DO UPDATE SET
                        url = EXCLUDED.url,
                        domain_id = coalesce(EXCLUDED.domain_id, web_resources.domain_id),
                        numeric_page_id = coalesce(EXCLUDED.numeric_page_id, web_resources.numeric_page_id),
-                       numeric_namespace_id = coalesce(EXCLUDED.numeric_namespace_id, web_resources.numeric_namespace_id)""",
+                       numeric_namespace_id = coalesce(EXCLUDED.numeric_namespace_id, web_resources.numeric_namespace_id)
+                   WHERE (web_resources.url, web_resources.domain_id, web_resources.numeric_page_id,
+                          web_resources.numeric_namespace_id)
+                         IS DISTINCT FROM (EXCLUDED.url,
+                                           coalesce(EXCLUDED.domain_id, web_resources.domain_id),
+                                           coalesce(EXCLUDED.numeric_page_id, web_resources.numeric_page_id),
+                                           coalesce(EXCLUDED.numeric_namespace_id, web_resources.numeric_namespace_id))""",
                 (domain_id, url_prefix),
             )
         session.commit()
@@ -214,7 +229,12 @@ def _revision_ranges(sorted_file: str) -> list[tuple[int, int | None]]:
 
 def _load_revision_range(engine, sorted_file: str, domain_id: int, lo: int, hi: int | None) -> int:
     """``COPY`` one ``rev_id`` range into a temp table, ``INSERT … ON CONFLICT DO
-    NOTHING`` into ``revisions``, commit. Safe to repeat."""
+    NOTHING`` into ``revisions``, commit. Safe to repeat.
+
+    Rows go in page order: two of the table's three indexes lead with
+    ``(domain_id, page_id)`` (26 GB each on enwiki), and a refresh's revisions,
+    in ``rev_id`` order, would land on them at random. The ``rev_id`` key of a
+    unit is a narrow range, so its index pages stay cached in either order."""
     import pyarrow.csv as pacsv
 
     where = f"rev_id >= {lo}" + (f" AND rev_id < {hi}" if hi is not None else "")
@@ -248,6 +268,7 @@ def _load_revision_range(engine, sorted_file: str, domain_id: int, lo: int, hi: 
                    SELECT revision_id, %s, page_id, parent_revision_id, revision_timestamp::timestamp,
                           found_in_bundle, offset_begin, length
                    FROM temp_revisions
+                   ORDER BY page_id, revision_id
                    ON CONFLICT (revision_id) DO NOTHING""",
                 (domain_id,),
             )
