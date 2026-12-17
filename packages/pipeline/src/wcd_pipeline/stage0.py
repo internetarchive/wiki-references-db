@@ -26,12 +26,14 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import glob
 import io
 import json
 import os
 import re
 import shutil
 import time
+from pathlib import Path
 
 import duckdb
 from sqlalchemy import create_engine, inspect, select
@@ -446,71 +448,98 @@ def gate(session: Session | None, domain: str, parquet_base: str | None) -> list
     return stage0(session, domain, parquet_base)
 
 
-def append_revisions_parquet(path: str, domain: str, parquet_base: str, work_dir: str | None = None) -> int:
-    """Add the revisions of new metadata (a refresh's ``sync`` batch: a file, or each file of
-    a directory) to the domain's ``revisions`` dataset instead of rebuilding it from all
-    metadata: each bucket gains ``meta-<file stem>.parquet``. Revisions the dataset already
-    has are left out, so the result is what a rebuild from old and new metadata gives; a
-    re-run replaces the file's own bucket files. Returns the rows added."""
-    import glob
+def append_revisions_parquet(path: str, domain: str, parquet_base: str, work_dir: str | None = None,
+                             jobs: int = 8) -> int:
+    """Add the revisions of new metadata (a refresh's ``sync`` batch: a file, or a directory
+    of files) to the domain's ``revisions`` dataset instead of rebuilding it from all
+    metadata. Returns the rows added: revisions the dataset already has are left out, so the
+    result is what a rebuild from old and new metadata gives.
+
+    The batch is read once and split by bucket. Each bucket it touches is rewritten as one
+    ``data_0.parquet`` holding the bucket's revisions and the new ones, each revision once;
+    so is any bucket of more than one file (the ``meta-<file>.parquet`` files that earlier
+    versions added per metadata file, one bucket file each, compact on the next run). A
+    bucket is written beside the old one and moved over it, then its other files go, so a
+    crash at any point leaves at worst duplicate rows that a re-run removes.
+
+    (Each metadata file used to be added on its own, after reading the whole dataset to
+    leave out revisions it had: with a week of five-minute ``sync`` files, that read grew
+    with every file added, and took the enwiki refresh of 2026-12-12 100 hours.)"""
     import tempfile
+    from concurrent.futures import ThreadPoolExecutor
 
-    n = 0
-    for f in sorted(glob.glob(metadata_glob(path))):
-        spill = tempfile.mkdtemp(prefix="stage0-append-", dir=_work_base(work_dir))
-        try:
-            n += _append_one(f, domain, parquet_base, spill)
-        finally:
-            shutil.rmtree(spill, ignore_errors=True)
-    return n
-
-
-def _append_one(path: str, domain: str, parquet_base: str, tmp: str) -> int:
-    from pathlib import Path
-
-    name = "meta-" + re.sub(r"[^A-Za-z0-9._-]", "_", os.path.basename(path).removesuffix(".parquet")) + ".parquet"
-    domain_dir = layout.partition_dir(parquet_base, "revisions", domain)
-    con = _duckdb(temp_dir=os.path.join(tmp, "duckdb-tmp"))
+    spill = tempfile.mkdtemp(prefix="stage0-append-", dir=_work_base(work_dir))
     try:
-        con.execute(f"SET partitioned_write_max_open_files = {layout.PAGE_BUCKETS + 64}")
-    except duckdb.Error:
-        pass  # DuckDB without the setting (< 1.1)
-    # revisions the dataset has, other than from this file's own earlier run
-    existing = ""
-    if any(domain_dir.glob(f"page_bucket=*/{layout.FILE_GLOB}")):
-        existing = f"""ANTI JOIN (SELECT revision_id
-                                  FROM read_parquet('{layout.partition_glob(parquet_base, "revisions", domain)}', filename = true)
-                                  WHERE NOT ends_with(filename, '/{name}')) e ON e.revision_id = m.rev_id"""
-    dom = domain.replace("'", "''")
-    out = Path(tmp) / "out"
+        con = _duckdb(temp_dir=os.path.join(spill, "duckdb-tmp"))
+        try:
+            con.execute(f"SET partitioned_write_max_open_files = {layout.PAGE_BUCKETS + 64}")
+        except duckdb.Error:
+            pass  # DuckDB without the setting (< 1.1)
+        new = os.path.join(spill, "new")
+        con.execute(
+            f"""COPY (
+                    SELECT CAST(m.page_id % {layout.PAGE_BUCKETS} AS INTEGER) AS page_bucket,
+                           CAST(m.rev_id AS BIGINT) AS revision_id,
+                           CAST(m.page_id AS INTEGER) AS page_id,
+                           CAST(m.parent_rev_id AS BIGINT) AS parent_revision_id,
+                           CAST(strptime(m.timestamp, '%Y-%m-%dT%H:%M:%SZ') AS TIMESTAMP) AS revision_timestamp
+                    FROM {metadata_source(path)} m
+                    WHERE m.type = 'revision'
+                    QUALIFY row_number() OVER (PARTITION BY m.rev_id ORDER BY m.timestamp) = 1
+                ) TO '{new}' (FORMAT PARQUET, COMPRESSION ZSTD, PARTITION_BY (page_bucket))"""
+        )
+        new_files = {int(d.name.split("=", 1)[1]): sorted(str(f) for f in d.glob("*.parquet"))
+                     for d in Path(new).glob("page_bucket=*")}
+        domain_dir = layout.partition_dir(parquet_base, "revisions", domain)
+        buckets = set(new_files)
+        if domain_dir.exists():
+            buckets |= {int(d.name.split("=", 1)[1]) for d in domain_dir.glob("page_bucket=*")
+                        if len(list(d.glob(layout.FILE_GLOB))) > 1}
+
+        def one(bucket: int) -> int:
+            return _merge_bucket(con.cursor(), layout.partition_dir(parquet_base, "revisions", domain, bucket),
+                                 new_files.get(bucket, []))
+
+        with ThreadPoolExecutor(max(1, jobs)) as pool:
+            added = list(pool.map(one, sorted(buckets)))
+        log(f"revisions Parquet: {sum(added)} row(s) added from {len(glob.glob(metadata_glob(path)))} metadata "
+            f"file(s); {len(buckets)} bucket(s) rewritten ({len(new_files)} with new revisions)")
+        return sum(added)
+    finally:
+        shutil.rmtree(spill, ignore_errors=True)
+
+
+def _merge_bucket(con: duckdb.DuckDBPyConnection, bucket_dir: Path, new_files: list[str]) -> int:
+    """Rewrite one bucket as ``data_0.parquet``: its files and ``new_files``, each revision
+    once (the bucket's own row first). Returns the new revisions it gained."""
+    old = sorted(str(f) for f in bucket_dir.glob(layout.FILE_GLOB))
+    cols = "revision_id, page_id, parent_revision_id, revision_timestamp"
+    def src(files: list[str]) -> str:
+        return "read_parquet([" + ", ".join(f"'{f}'" for f in files) + "], hive_partitioning = false)"
+    parts = [f"SELECT 0 AS side, {cols} FROM {src(old)}"] if old else []
+    if new_files:
+        parts.append(f"SELECT 1 AS side, {cols} FROM {src(new_files)}")
+    added = 0
+    if new_files:
+        added = con.execute(
+            f"SELECT count(*) FROM {src(new_files)} n"
+            + (f" ANTI JOIN {src(old)} o ON o.revision_id = n.revision_id" if old else "")
+        ).fetchone()[0]
+    bucket_dir.mkdir(parents=True, exist_ok=True)
+    tmp = bucket_dir / ".data_0.tmp"      # outside FILE_GLOB, so no reader sees it
     con.execute(
         f"""COPY (
-                SELECT '{dom}' AS domain,
-                       CAST(m.page_id % {layout.PAGE_BUCKETS} AS INTEGER) AS page_bucket,
-                       CAST(m.rev_id AS BIGINT) AS revision_id,
-                       CAST(m.page_id AS INTEGER) AS page_id,
-                       CAST(m.parent_rev_id AS BIGINT) AS parent_revision_id,
-                       CAST(strptime(m.timestamp, '%Y-%m-%dT%H:%M:%SZ') AS TIMESTAMP) AS revision_timestamp
-                FROM {metadata_source(path)} m {existing}
-                WHERE m.type = 'revision'
-                QUALIFY row_number() OVER (PARTITION BY m.rev_id ORDER BY m.timestamp) = 1
-                ORDER BY m.page_id, m.rev_id
-            ) TO '{out}' (FORMAT PARQUET, COMPRESSION ZSTD, PARTITION_BY (domain, page_bucket))"""
+                SELECT {cols} FROM ({" UNION ALL ".join(parts)})
+                QUALIFY row_number() OVER (PARTITION BY revision_id ORDER BY side, revision_timestamp) = 1
+                ORDER BY page_id, revision_id
+            ) TO '{tmp}' (FORMAT PARQUET, COMPRESSION ZSTD)"""
     )
-    written = {int(d.name.split("=", 1)[1]): sorted(d.glob("*.parquet")) for d in out.glob("domain=*/page_bucket=*")}
-    if any(len(fs) != 1 for fs in written.values()):
-        raise RuntimeError(f"expected one file per bucket from DuckDB, got {written}")
-    # this file's bucket files from an earlier run go, then the new ones move in
-    for old in domain_dir.glob(f"page_bucket=*/{name}"):
-        old.unlink()
-    n = 0
-    for bucket, (f,) in sorted(written.items()):
-        n += con.execute(f"SELECT count(*) FROM read_parquet('{f}')").fetchone()[0]
-        target = layout.partition_dir(parquet_base, "revisions", domain, bucket)
-        target.mkdir(parents=True, exist_ok=True)
-        shutil.move(f, target / name)   # the work dir may be on another filesystem
-    log(f"revisions Parquet: {n} row(s) added from {os.path.basename(path)} as {name} in {len(written)} bucket(s)")
-    return n
+    final = bucket_dir / "data_0.parquet"
+    os.replace(tmp, final)
+    for f in old:
+        if Path(f) != final:
+            os.unlink(f)
+    return added
 
 
 # ---------------------------------------------------------------------------
@@ -531,11 +560,12 @@ def main(argv=None) -> int:
     ap.add_argument("--no-postgres", action="store_true", help="only write the revisions Parquet dataset")
     ap.add_argument("--append", action="store_true",
                     help="--metadata is new metadata only (a refresh's sync batch): add its revisions to the "
-                         "revisions dataset, one file per bucket named after it, instead of rebuilding the "
-                         "domain's dataset from all metadata (the Postgres load is an upsert either way)")
+                         "revisions dataset (each bucket it touches is rewritten as one file), instead of rebuilding "
+                         "the domain's dataset from all metadata (the Postgres load is an upsert either way)")
     ap.add_argument("--no-gate", action="store_true", help="skip the Stage-0 checks afterwards")
     ap.add_argument("--jobs", type=int, default=8,
-                    help="Postgres connections loading revisions in parallel (default 8)")
+                    help="Postgres connections loading revisions in parallel, and with --append the "
+                         "revisions Parquet buckets rewritten in parallel (default 8)")
     ap.add_argument("--work-dir", default=None,
                     help="directory for the rev_id-sorted intermediate file and DuckDB spill "
                          "(default: STAGING_DIR, else the current directory; ~19 bytes per revision for the "
@@ -562,8 +592,11 @@ def main(argv=None) -> int:
             session.rollback()
             raise
     if args.parquet_dir:
-        write = append_revisions_parquet if args.append else write_revisions_parquet
-        n = write(args.metadata, args.domain, args.parquet_dir, work_dir=args.work_dir)
+        if args.append:
+            n = append_revisions_parquet(args.metadata, args.domain, args.parquet_dir, work_dir=args.work_dir,
+                                         jobs=args.jobs)
+        else:
+            n = write_revisions_parquet(args.metadata, args.domain, args.parquet_dir, work_dir=args.work_dir)
         log(f"revisions Parquet: {n} rows {'added ' if args.append else ''}under {layout.partition_dir(args.parquet_dir, 'revisions', args.domain)}")
     elif args.no_postgres:
         ap.error("--no-postgres without --parquet-dir does nothing")

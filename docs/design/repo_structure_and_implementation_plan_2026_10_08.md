@@ -1177,3 +1177,32 @@ Two follow-ups came after: the report pages in the same style, and a toggle betw
 **Verified.** `grep` finds no remaining reference to the directory outside the design history; the fast test tier passes (355 passed, 154 skipped: no Postgres in that run). No test referred to `legacy/`.
 
 **Open.** Retiring the v1 aliases, the explorer redirects and `API_LEGACY_TEMPLATE_IDS` (§26). The template-id table has to be exported from the v1 database before that database is shut down, if it has not been already.
+
+## 38. `stage0-load --append`: one batch, one file per bucket (2026-12-17)
+
+**Why.** The enwiki refresh of 2026-12-12 spent 100.7 h (362,446 s) in stage0-load, against 14.3 h the week before. Its Postgres part took about 3 h; the rest was the revisions Parquet. `--append` added each of the batch's 3,146 five-minute `sync` files on its own, and before each one read the whole `revisions/` dataset to leave out revisions it already had, then added a `meta-<file>.parquet` to every bucket the file touched. Each file therefore cost more than the one before. The dataset reached 1,308,416 files (2,556 in bucket 0). The time per file went from about 1 min to 2.75 min within the run, against about 30 s the week before. §34 had flagged the step as unprofiled.
+
+**What changed.** `append_revisions_parquet` (`wcd_pipeline/stage0.py`):
+- It reads the whole batch once and splits it by bucket.
+- It rewrites each touched bucket as one `data_0.parquet`, with the bucket's revisions and the new ones, each revision once (the bucket's own row wins). `--jobs` buckets are rewritten at a time.
+- It also rewrites any bucket of more than one file, so the next refresh compacts the existing `meta-*` files on its own. No separate operation is needed.
+- A bucket is written to `.data_0.tmp`, outside `FILE_GLOB`, then moved over `data_0.parquet`, and its other files are removed. A crash at any point leaves at worst duplicate rows, and a re-run removes them. A re-run now reports 0 rows added rather than the file's rows.
+
+**Verified.**
+- `test_stage0_append.py`:
+  - append equals rebuild;
+  - a re-run adds nothing;
+  - an empty dataset;
+  - a directory batch with overlapping files;
+  - the compaction of a per-file bucket with a duplicate row.
+- Fast tier, then the Postgres tier: 508 passed, 2 skipped.
+- On real data, using buckets 0–7 of enwiki's `revisions/` copied without this week's `meta-*` files (904–925 files per bucket), plus the week's 3,146 metadata files:
+  - The append took 7.6 s and reported 1,423,137 rows added, the same as the 100-hour run.
+  - The result equals the live dataset: 15,531,018 rows, with no difference either way (`EXCEPT ALL`), and one file per bucket.
+  - A compacted bucket rewrites in about 0.2 s, so all 512 take minutes.
+
+**Decisions taken without asking.** The dataset is compacted by the next refresh's stage0-load rather than by a separate command. Rewriting every touched bucket (about 16 GB a week on enwiki) was chosen over appending a file per refresh, so that buckets stay one file each with no compaction schedule.
+
+**Open.**
+- The Postgres part of stage0-load took about 3 h for 1.45M pages: page_metadata alone took 107 min, against 31 min for 4.0M pages on 2026-12-01. This is not yet explained. The paused replica's WAL retention is a candidate.
+- The running refresh still has the old code. The fix first applies to the next refresh after it is merged and pulled.

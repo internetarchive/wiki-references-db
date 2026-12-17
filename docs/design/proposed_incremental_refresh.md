@@ -160,7 +160,8 @@ refresh whose touched pages hold more than about a third of the domain's history
    refresh did not touch), load (`--changes`, with an incremental template
    phase), parts (`--redo-from`), denorm-export, ref-name-links, 6a–6c and 7h
    (`--pages-from`, for T ∪ R), and stage0-load (`--append`: the new metadata
-   alone, its revisions added to each bucket as one more file).
+   alone, read as one batch; each bucket it touches is rewritten as one file
+   with its new revisions, so buckets stay one file each).
    `test_refresh_load.py` covers the changed-minimum cases the ci fixture does
    not have. Gate 3 has a refresh form (`--changes`) over the change set and
    the new shards' history. revision-stats waits for phase 2 (see its row in
