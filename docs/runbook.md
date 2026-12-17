@@ -426,9 +426,13 @@ uv run wcd revision-stats --domain D
 ```
 
 * `stage0-load --append` upserts the new metadata into Postgres and adds its
-  revisions to each bucket of `revisions/` as `meta-<file>.parquet`, leaving
-  out revisions already there; without it, `revisions/` is rebuilt from
-  `--metadata`, which must then name all the domain's metadata.
+  revisions to `revisions/`, leaving out revisions already there: the batch is
+  read once, and each bucket it touches is rewritten as one `data_0.parquet`
+  (`--jobs` buckets at a time). A bucket with more than one file is rewritten
+  too, so the `meta-<file>.parquet` files that earlier versions added per
+  metadata file are compacted by the next refresh. A re-run, after a crash at
+  any point, gives the same dataset. Without `--append`, `revisions/` is
+  rebuilt from `--metadata`, which must then name all the domain's metadata.
 * `dedup --previous` merges the previous build's deduped set with the new
   shards (the same rows as a dedup of every shard) and writes the rows new or
   changed against it to `deduped/changes/`; `load --changes` loads only those,

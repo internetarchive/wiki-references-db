@@ -50,11 +50,13 @@ def test_append_equals_rebuild(tmp_path):
                                            work_dir=str(tmp_path / "w")) == 2
     assert _rows(tmp_path / "appended") == _rows(tmp_path / "rebuilt")
     assert len(_rows(tmp_path / "rebuilt")) == 5
-    assert (layout.partition_dir(tmp_path / "appended", "revisions", DOMAIN, 1) / "meta-new.parquet").exists()
+    # every bucket is one file, as after a rebuild
+    files = sorted(p.relative_to(tmp_path / "appended") for p in (tmp_path / "appended").rglob("*.parquet"))
+    assert [p.name for p in files] == ["data_0.parquet"] * 2   # buckets 1 (pages 1, 513) and 2
 
-    # a re-run replaces the file's own bucket files, and adds nothing
+    # a re-run adds nothing and changes nothing
     assert stage0.append_revisions_parquet(str(new), DOMAIN, str(tmp_path / "appended"),
-                                           work_dir=str(tmp_path / "w")) == 2
+                                           work_dir=str(tmp_path / "w")) == 0
     assert _rows(tmp_path / "appended") == _rows(tmp_path / "rebuilt")
     assert not list((tmp_path / "w").iterdir())   # its scratch is gone
 
@@ -64,3 +66,34 @@ def test_append_to_an_empty_dataset(tmp_path):
     _meta(new, [(40, 2, None, "2026-11-03T00:00:00Z")])
     assert stage0.append_revisions_parquet(str(new), DOMAIN, str(tmp_path / "pq"), work_dir=str(tmp_path / "w")) == 1
     assert _rows(tmp_path / "pq") == [(2, 40, 2, None, datetime.datetime(2026, 11, 3))]
+
+
+def test_batch_of_files_and_compaction(tmp_path):
+    """A directory of overlapping sync files is one batch; buckets left with several files
+    (the per-file layout of earlier versions, or a crash between moving a bucket's new file
+    in and removing its old ones) are compacted, duplicates dropped."""
+    base, w = tmp_path / "pq", str(tmp_path / "w")
+    old = tmp_path / "old.parquet"
+    _meta(old, [(10, 1, None, "2026-10-01T00:00:00Z"), (20, 3, None, "2026-10-01T00:00:00Z")])
+    stage0.write_revisions_parquet(str(old), DOMAIN, str(base), work_dir=w)
+    # bucket 3 as the old per-file layout left it, plus a stray duplicate of its row
+    b3 = layout.partition_dir(base, "revisions", DOMAIN, 3)
+    duckdb.connect().execute(
+        f"COPY (SELECT 21::BIGINT AS revision_id, 3::INTEGER AS page_id, 20::BIGINT AS parent_revision_id, "
+        f"TIMESTAMP '2026-10-02' AS revision_timestamp UNION ALL SELECT 20, 3, NULL, TIMESTAMP '2026-10-01') "
+        f"TO '{b3 / 'meta-x.parquet'}' (FORMAT PARQUET)")
+    batch = tmp_path / "batch"
+    batch.mkdir()
+    _meta(batch / "a.parquet", [(11, 1, 10, "2026-11-01T00:00:00Z"), (12, 1, 11, "2026-11-02T00:00:00Z")])
+    _meta(batch / "b.parquet", [(12, 1, 11, "2026-11-02T00:00:00Z"), (30, 2, None, "2026-11-03T00:00:00Z")])
+
+    assert stage0.append_revisions_parquet(str(batch), DOMAIN, str(base), work_dir=w, jobs=2) == 3
+    assert _rows(base) == [
+        (1, 10, 1, None, datetime.datetime(2026, 10, 1)),
+        (1, 11, 1, 10, datetime.datetime(2026, 11, 1)),
+        (1, 12, 1, 11, datetime.datetime(2026, 11, 2)),
+        (2, 30, 2, None, datetime.datetime(2026, 11, 3)),
+        (3, 20, 3, None, datetime.datetime(2026, 10, 1)),
+        (3, 21, 3, 20, datetime.datetime(2026, 10, 2)),
+    ]
+    assert sorted(p.name for p in b3.iterdir()) == ["data_0.parquet"]
