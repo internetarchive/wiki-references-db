@@ -1203,6 +1203,17 @@ Two follow-ups came after: the report pages in the same style, and a toggle betw
 
 **Decisions taken without asking.** The dataset is compacted by the next refresh's stage0-load rather than by a separate command. Rewriting every touched bucket (about 16 GB a week on enwiki) was chosen over appending a file per refresh, so that buckets stay one file each with no compaction schedule.
 
+**The Postgres part (follow-up, same day).** The Postgres part took about 3 h. The pages took 107 min for 1.45M rows, against 31 min for 4.0M on 2026-12-01. The revisions took 72 min for 1.42M rows, against 19 min for 3.9M. Both are random I/O on indexes much larger than memory, so the time depends on how much of them is cached:
+- **Pages:** every listed page is upserted into `page_metadata` and `web_resources`. The `url_hash` unique index is 14 GB, keyed by md5, and its rows arrived in page order. Each page already present was rewritten even when nothing had changed: a new row version, usually with new entries in every index.
+- **Revisions:** they arrive in `rev_id` order. `idx_revisions_page_revid` and `idx_revisions_page_ts` (26 GB each) lead with `(domain_id, page_id)`, so each insert lands on a random page of each.
+
+Postgres's log shows fewer buffers written than on 2026-12-01 over a longer time, which fits reads rather than writes being the limit. Changes (`stage0.py`):
+- Upserts skip rows that would not change (`DO UPDATE … WHERE … IS DISTINCT FROM`).
+- `web_resources` rows go in `md5(url)` order.
+- Each revisions unit is inserted in `(page_id, revision_id)` order.
+
+The results are unchanged. `test_stage0_pages.py::test_unchanged_pages_are_not_rewritten` checks with `xmin` that only renamed or moved pages are rewritten, and it fails without the change. The gain is not measured: measuring on the live database would compete with the running refresh. The next refresh's stage0 log has the timings (page_metadata and revisions lines).
+
 **Open.**
-- The Postgres part of stage0-load took about 3 h for 1.45M pages: page_metadata alone took 107 min, against 31 min for 4.0M pages on 2026-12-01. This is not yet explained. The paused replica's WAL retention is a candidate.
-- The running refresh still has the old code. The fix first applies to the next refresh after it is merged and pulled.
+- Measure both changes in the next refresh. If the revisions insert is still slow, the next step would be to load into a sorted temp table and insert in larger page-ordered runs.
+- The running refresh still has the old code. Both fixes first apply to the next refresh.
