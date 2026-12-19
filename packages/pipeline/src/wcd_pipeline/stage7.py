@@ -40,7 +40,7 @@ from wcd_semantic.scoring import compute_score
 
 from .config import duckdb_connect, load_dotenv, psycopg_dsn  # noqa: F401
 from .load import _CSV_OPTIONS, _copy_and_insert
-from .materialize import export_citation_instances_denorm
+from .materialize import resolve_citation_instances_denorm
 
 MI = "matching_intermediate/"
 STEPS = ("a", "b", "c", "d", "e", "f", "g", "h")
@@ -718,7 +718,7 @@ def run(dsn: str, domain: str, parquet_base: str, steps=STEPS, force: bool = Fal
             elif s == "b":
                 counts["7b citation_source_resolution"] = step_b(pg, con, domain, domain_id, parquet_base)
             elif s == "c":
-                counts["7c citation_instances_denorm"] = export_citation_instances_denorm(dsn, domain, parquet_base, resolved=True)["rows"]
+                counts["7c citation_instances_denorm"] = resolve_citation_instances_denorm(dsn, domain, parquet_base)["rows"]
             elif s == "d":
                 counts["7d page_source_summary"] = step_d(pg, con, domain, domain_id, parquet_base, force)
             elif s == "e":

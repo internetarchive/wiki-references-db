@@ -16,6 +16,7 @@ import subprocess
 from pathlib import Path
 
 import duckdb
+import pyarrow as pa
 import pytest
 import zstandard as zstd
 from sqlalchemy import create_engine, text
@@ -530,6 +531,34 @@ def test_stage7_materialize(db, staged: Path, work: Path):
     assert stage7.main(["--domain", DOMAIN, "--parquet-dir", parquet]) == 0
     assert q(db, "SELECT * FROM page_source_summary ORDER BY page_id, global_source_id") == before
     assert scalar(db, "SELECT count(*) FROM global_sources") == 9
+
+
+def test_stage7c_resolves_in_place_and_repairs_a_missing_page(db, staged: Path, work: Path):
+    """7c fills the resolution columns of the existing dataset. A page whose rows are
+    missing (a refresh loaded its citations while its metadata fell after the cut) or
+    left over is exported again first; the result equals a fresh resolved export."""
+    from wcd_pipeline.pages import replace_pages
+    dsn, parquet = os.environ["WCD_TEST_DATABASE_URL"], str(work / "parquet")
+    glob_ = layout.partition_glob(work / "parquet", "citation_instances_denorm", DOMAIN)
+    con = duckdb.connect()
+    cols = ", ".join(f.name for f in layout.SCHEMAS["citation_instances_denorm"])
+    def rows():
+        return sorted(con.execute(f"SELECT {cols} FROM read_parquet('{glob_}', hive_partitioning = false)").fetchall(),
+                      key=repr)
+    resolved = rows()
+    assert resolved and all(r[-4] is not None for r in resolved)
+    # the dataset as 4.6 leaves it, minus page B, plus rows of a page Postgres does not have
+    materialize.export_citation_instances_denorm(dsn, DOMAIN, parquet)
+    replace_pages(parquet, "citation_instances_denorm", DOMAIN, PAGE_B % 512, [PAGE_B],
+                  layout.SCHEMAS["citation_instances_denorm"].empty_table())
+    ghost = con.execute(f"SELECT * FROM read_parquet('{glob_}', hive_partitioning = false) WHERE page_id = {PAGE_A}").fetch_arrow_table()
+    ghost = ghost.set_column(ghost.schema.get_field_index("page_id"), "page_id",
+                             pa.array([PAGE_A + 512] * ghost.num_rows, pa.int32()))
+    replace_pages(parquet, "citation_instances_denorm", DOMAIN, PAGE_A % 512, [PAGE_A + 512], ghost)
+    counts = materialize.resolve_citation_instances_denorm(dsn, DOMAIN, parquet, jobs=2)
+    assert counts["repaired_pages"] == 2 and counts["rows"] == len(resolved)
+    assert rows() == resolved
+    assert not (layout.dataset_dir(work / "parquet", "citation_instances_denorm") / f"_resolve_{DOMAIN}").exists()
 
 
 def test_stage8_revision_stats(db, staged: Path, work: Path):

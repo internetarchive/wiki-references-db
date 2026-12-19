@@ -90,12 +90,21 @@ def replace_pages(parquet_base: str | os.PathLike, dataset: str, domain: str, bu
     if new.num_rows:
         parts.append(new.select(schema.names).cast(schema))
     table = pa.concat_tables(parts) if parts else schema.empty_table()
+    swap_bucket(d, old_files, "pages", lambda tmp: pq.write_table(table, tmp, compression="zstd"))
+    return table.num_rows
+
+
+def swap_bucket(d: Path, old_files: list[Path], prefix: str, write) -> str:
+    """Replace a bucket's ``old_files`` with one new file that ``write(path)`` writes:
+    under a temporary name first, then moved in and the old files removed, with the
+    journal ``_recover`` uses to finish or undo it after an interruption. Returns the new
+    file's name. The caller runs ``_recover(d)`` before listing ``old_files``."""
     token = uuid.uuid4().hex[:12]
-    tmp, target = f".pages-{token}.tmp", f"pages-{token}.parquet"
-    pq.write_table(table, d / tmp, compression="zstd")
+    tmp, target = f".{prefix}-{token}.tmp", f"{prefix}-{token}.parquet"
+    write(d / tmp)
     (d / JOURNAL).write_text(json.dumps({"old": [f.name for f in old_files], "new": target, "tmp": tmp}))
     os.replace(d / tmp, d / target)
     for f in old_files:
         f.unlink()
     (d / JOURNAL).unlink()
-    return table.num_rows
+    return target

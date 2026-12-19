@@ -64,6 +64,12 @@ is the gate for every step below, and it comes first.
   --previous` writes them to `changes/retyped_pages.parquet`; the page-set steps
   run for T ∪ R. Phase 1 as first written ran T alone, which the ci fixture did
   not catch (it has no retyped citation) and `test_refresh_load.py` now does.
+* **C, the pages whose citation instances changed** (`changes/citation_instances.parquet`).
+  These are nearly all in T. The exceptions are pages whose revision just before the
+  cut is in the new bundles while its metadata lands in the next sync file. Their
+  citations are loaded, but they are missing from T until the next refresh. The
+  page-set steps run for T ∪ R ∪ C since plan §39 (30 pages on 2026-12-12, which
+  only the old whole-domain 7c had covered).
 * **Affected pages (phase 2):** T ∪ R plus every page citing a global source
   whose component changes (§5).
 

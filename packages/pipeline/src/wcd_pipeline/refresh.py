@@ -25,7 +25,10 @@
    ``REFRESH_ID``, ``REFRESH_DIR`` and ``PARQUET_DIR`` in their environment.
 4. **Hand-over.** ``<work-dir>/last.json`` then names this refresh's position and
    deduped set, the next refresh's previous. ``--prune`` deletes the staging set of
-   the refresh before (only under ``<work-dir>/refreshes``).
+   the refresh before (only under ``<work-dir>/refreshes``) as soon as this one's
+   gate 3 has passed: only dedup reads it, and this refresh's deduped set, loaded and
+   checked by then, holds all of it. On enwiki that is ~180 GB freed before match and
+   materialize, the steps that need the disk (plan §39).
 
 The first refresh after a build names its previous with ``--previous-position``
 (the sync position the build or catch-up was cut at) and ``--previous-deduped``.
@@ -103,7 +106,11 @@ def steps(domain: str, snap: Path, staging: Path, prev_deduped: str, parquet_dir
     ``rematch_all`` (a matcher change), 6a-6c re-run every bucket and materialize every
     page instead of the refresh's page set."""
     j, meta, s = str(jobs), str(snap / "meta"), str(staging)
-    pages = ["--pages-from", meta, "--pages-from", f"{s}/deduped/changes/retyped_pages.parquet"]
+    # the touched pages (new metadata), the pages citing a retyped citation, and the pages
+    # whose citation instances changed: a revision just before the cut can be in the
+    # bundles while its metadata lands in the next sync file (plan §39)
+    pages = ["--pages-from", meta, "--pages-from", f"{s}/deduped/changes/retyped_pages.parquet",
+             "--pages-from", f"{s}/deduped/changes/citation_instances.parquet"]
     matched = ["--force"] if rematch_all else pages
     return [
         ("init-db", ["init-db"], False),          # tables added since the build (creates only missing ones)
@@ -192,6 +199,8 @@ def run(args) -> int:
                 log(f"before FAILED; see {logs / 'before.log'}")
                 return 1
             _done(state, "before", 0)
+        if args.prune and name == "parts" and last.get("id"):
+            _prune(work, last["id"])           # gate 3 has passed: the previous deduped set is spent
         if _marker(state, name).exists():
             log(f"step {name}: done earlier")
             continue
@@ -230,11 +239,15 @@ def run(args) -> int:
     (rdir / "PUBLISHED").write_text(new_last["published"] + "\n")
     log(f"refresh {rdir.name} done; {last_file} names it as the next one's previous")
     if args.prune and prev_id:
-        old = work / "refreshes" / prev_id / "staging"
-        if old.exists():
-            shutil.rmtree(old)
-            log(f"pruned {old}")
+        _prune(work, prev_id)
     return 0
+
+
+def _prune(work: Path, prev_id: str) -> None:
+    old = work / "refreshes" / prev_id / "staging"
+    if old.exists():
+        shutil.rmtree(old)
+        log(f"pruned {old}")
 
 
 def main(argv=None) -> int:
@@ -250,7 +263,7 @@ def main(argv=None) -> int:
     ap.add_argument("--settings", help="JSON {step: {VAR: value}}: per-step environment")
     ap.add_argument("--before", help="shell command run before the first database write")
     ap.add_argument("--publish", help="shell command run after every gate has passed")
-    ap.add_argument("--prune", action="store_true", help="delete the previous refresh's staging set afterwards")
+    ap.add_argument("--prune", action="store_true", help="delete the previous refresh's staging set once this refresh's gate 3 has passed")
     ap.add_argument("--rematch-all", action="store_true",
                     help="after a matcher change: re-run 6a-6c and materialize for every page, not just the "
                          "refresh's page set (kept when the refresh is resumed)")
