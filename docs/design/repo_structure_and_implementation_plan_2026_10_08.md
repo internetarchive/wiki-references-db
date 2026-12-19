@@ -1217,3 +1217,48 @@ The results are unchanged. `test_stage0_pages.py::test_unchanged_pages_are_not_r
 **Open.**
 - Measure both changes in the next refresh. If the revisions insert is still slow, the next step would be to load into a sorted temp table and insert in larger page-ordered runs.
 - The running refresh still has the old code. Both fixes first apply to the next refresh.
+
+## 39. 7c in place, and the second disk-full outage (2026-12-19)
+
+**What happened.** The 2026-12-12 refresh failed in materialize 7c on 2026-12-18 at 19:58Z (`DiskFull` in a parallel hash-join worker), as on 2026-12-04 (§34):
+- The replica had been paused since 22:02Z on 12-12 and held 398 GB of WAL.
+- The guard resumed replay at 19:34Z, when free space fell below 150 GB.
+- 7c's export then filled the disk. The replica's replay failed on `could not extend file` and the cluster shut down.
+- The API's data requests failed for about 20 h, until it was pointed at the primary on 12-19 at 15:40Z.
+
+Restored by hand:
+- `data/serving/api.env` set to the primary, and the API restarted.
+- `pg_ctlcluster 17 replica start`. Replay began at 19 GB/h and later reached about 80 GB/h.
+- `enwiki-20261101/staging-r1` (203 GB, the base build's staging, unused since the first refresh) deleted.
+- The refresh timer stopped until the replica has caught up.
+
+**Why 7c needed the disk.** 7c re-ran the whole-domain export of `citation_instances ⋈ normalized_citations ⋈ normalized_citation_parts ⋈ citation_source_resolution` from Postgres on every refresh, not only on re-matches. Postgres hashed the 201 GB parts table, spilling ~230 GB of batches, beside a ~220 GB CSV.
+
+**What changed.**
+- **7c resolves in place** (`materialize.resolve_citation_instances_denorm`; `proposed_citation_instances_denorm.md`). It exports only `citation_source_resolution`'s key and resolution columns (22.7 GiB of CSV, 337,936,862 rows on enwiki). It checks the dataset against Postgres page by page (row counts) and exports any page that differs again. It checks that every resolution row finds its citation. Then it rewrites each bucket with the four columns joined, using the bucket journal of `pages.replace_pages`, now shared as `swap_bucket`.
+- **Refresh page set.** It now includes `changes/citation_instances.parquet` (C). On enwiki the per-page check found 30 pages, 122 rows: pages whose revision just before the cut was in the bundles while their metadata fell in the next sync file. Example: page 85041210, first revision 21:54:57Z, metadata in `revisionchest-20261212T215748`, cut at 21:57:46Z. Their citations were loaded, but no page-set step ran for them. Only the old whole-domain 7c had covered them.
+- **`--prune`** deletes the previous refresh's staging set once gate 3 has passed (about 180 GB on enwiki), rather than after publish.
+
+**Verified.**
+- Postgres tier: 512 passed, 2 skipped. It includes the ci fixture run, whose golden of the resolved `citation_instances_denorm` is unchanged, and `test_refresh_ci` (refresh = full build).
+- A new test damages the dataset (a missing page and a leftover page) and checks that 7c restores a fresh resolved export exactly.
+- A new driver test checks the page set and the early prune.
+- **On enwiki.** I ran 7c on a hard-linked copy of the live denorm dataset, against the primary (read only), with the 12-18 `citation_source_resolution`. It took **51 min 49 s**:
+  - export 8 min;
+  - split by bucket 2 min;
+  - page-by-page check 29 min;
+  - re-export of the 30 pages 8 min;
+  - rewrite 12.5 min.
+
+  It produced 353,917,564 rows, equal to Postgres, and every resolution row found its citation.
+
+  For 303 pages (300 sampled from three buckets plus 3 of the repaired ones; 16,129 rows), the output equals the one-pass resolved export from Postgres in every column (`EXCEPT ALL` both ways). The disk it needed was the 22.7 GiB CSV and its Parquet. The old step took 3.1 h (§32) and ~450 GB.
+
+**Decisions taken without asking.**
+- 7c repairs pages that differ and logs them, rather than failing. The old step repaired them silently by re-exporting everything.
+- A resolution row with no citation in the dataset still stops 7c, because the dataset's parts would then be out of date, which a count cannot see.
+- `wcd denorm-export --resolved` keeps the one-pass export.
+
+**Open.**
+- The replica's catch-up after a long pause frees its WAL only as fast as it replays, 19–80 GB/h. On one disk the pause itself costs the refresh's whole WAL (about 400 GB for an ordinary week). Moving the replica (`proposed_hosting.md`) remains the structural fix.
+- The page-by-page check is most of 7c's time: a Postgres `GROUP BY` over the join.
