@@ -144,6 +144,27 @@ def test_prune_deletes_the_previous_refresh_staging(driver, monkeypatch):
     assert json.loads((tmp_path / "w" / "last.json").read_text())["id"] == "20261206T2105Z"
 
 
+def test_prune_happens_once_gate_3_has_passed(driver, monkeypatch):
+    """The previous staging set goes as soon as this refresh's gate 3 has passed, before
+    the disk-hungry match and materialize; a refresh that fails before then keeps it."""
+    tmp_path, calls, fail, base, first = driver
+    assert refresh.main(first) == 0
+    r1 = next((tmp_path / "w" / "refreshes").iterdir())
+    (r1 / "staging" / "deduped").mkdir(parents=True)
+    rc = tmp_path / "sync" / "recentchanges"
+    pos = json.loads((rc / "position.json").read_text())
+    pos["time"], pos["bundles"]["2026-11-23.mwrev.zst"] = "2026-12-06T21:00:00Z", [37, 370]
+    (rc / "position.json").write_text(json.dumps(pos))
+    monkeypatch.setattr(refresh.time, "gmtime", lambda *a: refresh.time.struct_time((2026, 12, 6, 21, 5, 0, 6, 340, 0)))
+    fail["gate"] = 1
+    assert refresh.main(base) == 1
+    assert (r1 / "staging" / "deduped").exists()       # gate 3 failed: dedup may have to run again
+    fail["materialize"] = 1
+    assert refresh.main(base) == 1                      # resumed at gate 3, failed in materialize
+    assert not (r1 / "staging").exists()
+    assert refresh.main(base) == 0
+
+
 def test_rematch_all_reruns_every_page_and_survives_a_resume(driver, monkeypatch):
     tmp_path, calls, fail, base, first = driver
     argvs = {}
@@ -173,3 +194,14 @@ def test_without_rematch_all_matching_follows_the_page_set(driver, monkeypatch):
     assert refresh.main(first) == 0
     assert "--pages-from" in argvs["match"][0] and "--force" not in argvs["match"][0]
     assert "--pages-from" in argvs["materialize"][0]
+
+
+def test_page_set_includes_pages_whose_instances_changed(tmp_path):
+    """A revision just before the cut can be in the bundles while its metadata lands in the
+    next sync file: its page is not in the new metadata, but its instances changed."""
+    steps = {name: argv for name, argv, _ in refresh.steps(D, tmp_path / "snap", tmp_path / "st", "/prev",
+                                                         str(tmp_path / "pq"), 4)}
+    for name in ("denorm-export", "ref-name-links", "match", "materialize"):
+        sets = [steps[name][i + 1] for i, a in enumerate(steps[name]) if a == "--pages-from"]
+        assert sets == [str(tmp_path / "snap" / "meta"), f"{tmp_path / 'st'}/deduped/changes/retyped_pages.parquet",
+                        f"{tmp_path / 'st'}/deduped/changes/citation_instances.parquet"], name

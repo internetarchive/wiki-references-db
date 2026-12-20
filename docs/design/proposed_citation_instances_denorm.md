@@ -107,7 +107,7 @@ This is the one place the pipeline scans the large Postgres citation tables from
 Stage 4.6  unresolved build   ← after normalized_citation_parts is loaded
 Stage 6    matchers read it (+ citation_history)
 Stage 7b   citation_source_resolution
-Stage 7c   resolved build     ← replaces 4.6 output
+Stage 7c   resolved build     ← fills 4.6's output in place
 Stage 7d/7h, Stage 8 read it
 ```
 
@@ -128,3 +128,19 @@ One function, `export_citation_instances_denorm(domain, resolved: bool)`, in `ma
 #### Refresh Strategy
 
 Full rebuild per domain after any matching run. Incremental rebuild (re-export only buckets whose `citation_source_resolution` rows changed) is possible because the layout is already bucketed; deferred with incremental matching.
+
+---
+
+#### 7c in place (2026-12-19, plan §39)
+
+7c no longer exports the whole join again. The whole-domain export hashed `normalized_citation_parts` (201 GB on enwiki), and with its CSV needed ~450 GB of disk at once. It filled the disk on 2026-12-04 and 2026-12-18. `resolve_citation_instances_denorm` (`materialize.py`):
+
+1. exports `citation_source_resolution`'s key `(normalized_id, part_index, page_id)` and four resolution columns for the domain (a plain scan; ~23 GB of CSV, 338M rows on enwiki), split by bucket;
+2. compares the dataset with `citation_instances ⋈ normalized_citation_parts` row counts page by page, and exports any page that differs again (unresolved), logging it. The old export covered such pages by construction;
+3. checks that every resolution row finds its citation in the dataset (else it stops: the parts are out of date);
+4. rewrites each bucket as one file with the four columns `LEFT JOIN`ed, swapped in with the bucket journal of `pages.replace_pages`; and checks the total.
+
+The rest of each row is the dataset's own. 4.6, or a refresh's `denorm-export --pages-from`, wrote it, and matching read it.
+
+`export_citation_instances_denorm(resolved=True)` (`wcd denorm-export --resolved`) still builds the resolved dataset from Postgres in one pass.
+

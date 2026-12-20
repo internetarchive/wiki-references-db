@@ -334,7 +334,7 @@ runbook's `max_wal_size` or more, and watch `pg_stat_bgwriter.checkpoints_req`.
 | `denorm-export` | `citation_instances_denorm/` | the domain's partitions | domain |
 | `ref-name-links` | `ref_name_links` table and Parquet | the domain | domain |
 | `match` | `matching_intermediate/*` (6d: `global_source_map/`, `global_sources_stage/` as several `data-NNNN.parquet`, and its saved unions in `_global_unions/`) | bucket directories with a `_SUCCESS` marker are skipped unless `--force`; `--buckets 3,17` selects; 6d always reruns, from the saved unions with `--reuse-unions` (only when 6a–6c are unchanged) | bucket (6a–6c), domain (6d) |
-| `materialize` | `global_sources`, `citation_source_resolution`, resolved `citation_instances_denorm/`, `page_source_summary`, counts, scores, `global_source_scores/`, `page_summary_cache` | the domain, step by step; 7d keeps each bucket's summary rows in `$PARQUET_DIR/_scratch/7d/` (a bucket with its file is skipped; the load into Postgres reruns whole; the scratch is removed when 7d is done), 7h checkpoints per bucket under `$PARQUET_DIR/_checkpoints/`; 7d ends by deleting the global sources no resolution or summary row refers to any more; `--steps a,b` selects; `--force` ignores both | domain |
+| `materialize` | `global_sources`, `citation_source_resolution`, resolved `citation_instances_denorm/`, `page_source_summary`, counts, scores, `global_source_scores/`, `page_summary_cache` | the domain, step by step; 7d keeps each bucket's summary rows in `$PARQUET_DIR/_scratch/7d/` (a bucket with its file is skipped; the load into Postgres reruns whole; the scratch is removed when 7d is done), 7h checkpoints per bucket under `$PARQUET_DIR/_checkpoints/`; 7c re-exports any page whose denorm rows differ in number from Postgres, then rewrites each bucket with the resolution columns (journaled, as `--pages-from` replacements are); 7d ends by deleting the global sources no resolution or summary row refers to any more; `--steps a,b` selects; `--force` ignores both | domain |
 | `revision-stats` | `page_revision_stats/` | bucket directories | bucket |
 
 Rules of thumb:
@@ -418,10 +418,10 @@ uv run wcd dedup -d $STAGING_R --previous $STAGING_PREV/deduped
 uv run wcd load -d $STAGING_R --changes
 uv run wcd gate 3 --domain D --changes $STAGING_R             # over what the refresh changed
 uv run wcd parts --domain D --resume --redo-from $STAGING_R/deduped/changes/normalized_citations.parquet
-uv run wcd denorm-export --domain D --pages-from $META_NEW --pages-from $RETYPED
-uv run wcd ref-name-links --domain D --pages-from $META_NEW --pages-from $RETYPED
-uv run wcd match --domain D --pages-from $META_NEW --pages-from $RETYPED   # 6a–6c for those pages, 6d for the domain
-uv run wcd materialize --domain D --force --pages-from $META_NEW --pages-from $RETYPED   # 7h for those pages
+uv run wcd denorm-export --domain D --pages-from $META_NEW --pages-from $RETYPED --pages-from $CHANGED
+uv run wcd ref-name-links --domain D --pages-from $META_NEW --pages-from $RETYPED --pages-from $CHANGED
+uv run wcd match --domain D --pages-from $META_NEW --pages-from $RETYPED --pages-from $CHANGED   # 6a–6c for those pages, 6d for the domain
+uv run wcd materialize --domain D --force --pages-from $META_NEW --pages-from $RETYPED --pages-from $CHANGED   # 7h for those pages
 uv run wcd revision-stats --domain D
 ```
 
@@ -449,6 +449,10 @@ uv run wcd revision-stats --domain D
   `dedup --previous`: the pages citing a citation whose merged `citation_type`
   changed. Their denorm rows change though no new revision touched them, so
   every page-set step takes it along with `$META_NEW`.
+* `$CHANGED` is `$STAGING_R/deduped/changes/citation_instances.parquet`: the
+  pages whose citation instances changed. They are nearly all in `$META_NEW`.
+  The exceptions are pages whose revision just before the cut is in `$NEW`
+  while its metadata is in the next sync file (30 pages on 2026-12-12; plan §39).
 * `--pages-from` steps replace the rows of those pages and keep the rest.
   6d and materialize's 7a–7g still cover the domain (7h takes the page set);
   revision-stats does too, for now.
@@ -491,7 +495,9 @@ uv run wcd refresh --domain D --sync-dir $SYNC/recentchanges --sync-meta $SYNC/m
   resumes there (`refreshes/<id>/state/steps/`). A failed publish is retried
   alone.
 * **Hand-over.** `$W/last.json` names the last published refresh's position
-  and deduped set; `--prune` then deletes the staging set before it.
+  and deduped set. `--prune` deletes the previous refresh's staging set once
+  this one's gate 3 has passed (only dedup reads it), so it is gone before
+  match and materialize need the disk.
 * **After a matcher change.** `--rematch-all` (or `run_weekly.sh --rematch-all`)
   re-runs 6a–6c for every bucket (`match --force`) and materializes every page,
   instead of only the refresh's page set. This applies the new rules everywhere
@@ -504,8 +510,10 @@ uv run wcd refresh --domain D --sync-dir $SYNC/recentchanges --sync-meta $SYNC/m
     `REFRESH_BEFORE` for the run). A paused replica keeps all of the refresh's
     WAL on the shared disk: 450 GB by mid-materialize on enwiki. The public data
     then changes as the refresh writes, rather than all at once at publish.
-  * **Check free space before materialize**: about 800 GB. 7c alone spilled
-    about 450 GB (a 220 GB CSV plus Postgres hash batches).
+  * **Check free space before materialize**: about 800 GB. Until plan §39, 7c
+    alone spilled about 450 GB (a 220 GB CSV plus Postgres hash batches). It now
+    exports only `citation_source_resolution` (a ~23 GB CSV on enwiki) and
+    resolves the existing Parquet in place.
   * **After a disk-full failure**, the replica may have stopped too: its replay
     fails on `could not extend file` and the cluster shuts down, and the API's
     data requests fail. Free space (the replica's own WAL is released once it
@@ -556,8 +564,8 @@ the refresh writes. `scripts/serving/replica.sh`:
   primary, `wal_compression = lz4` and `max_slot_wal_keep_size` bound the WAL.
   On one disk, keep that bound and `SERVING_MIN_FREE_GB` well under the free
   space a heavy refresh needs. 600 GB and 150 GB did not prevent the 2026-12-04
-  outage (plan §34). The guard acts on free space, while materialize's own
-  spill needs hundreds of GB at once.
+  and 2026-12-18 outages (plan §§34, 39). The guard acts on free space, while
+  7c's old export needed hundreds of GB at once; since §39 7c needs ~23 GB.
 * Moving the replica to its own VM takes changes to `replica.sh`: publish
   hard-links the snapshot locally, the guard reads local free space, and the
   API is restarted with a local `systemctl`. `docs/design/proposed_hosting.md`
