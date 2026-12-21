@@ -29,6 +29,11 @@ from .visibility import (
 #: each on enwiki; a citation on 120k pages took 3 minutes), so past this many pages it needs
 #: a page_id
 HISTORY_MAX_PAGES = 25
+#: a citation's detail lists at most this many instances (and their pages); the rest are
+#: paged through /citations/{sha}/pages. The most cited citation is on 150k pages (plan §43).
+DETAIL_MAX_INSTANCES = 1000
+#: "other articles" listed per citation on a page's citations
+OTHER_ARTICLES_MAX = 100
 
 PART_COLS = ("part_index", "part_type", "norm_subtype", "template_name", "template_subtype", "author_key", "title",
              "year", "extracted_doi", "extracted_isbn", "extracted_pmid", "extracted_pmc", "extracted_arxiv",
@@ -132,15 +137,17 @@ def _parts(con, nc_ids: list[int], domain_id: int | None, page_id: int | None) -
     return out
 
 
-def _resolutions(con, nc_ids: list[int]) -> dict[tuple[int, int], list[PartResolution]]:
+def _resolutions(con, nc_ids: list[int], page_ids: list[int] | None = None) -> dict[tuple[int, int], list[PartResolution]]:
+    """The citations' resolutions on every page, or only on ``page_ids``."""
     out = defaultdict(list)
     if nc_ids:
+        only = " AND r.page_id = ANY(:pids)" if page_ids is not None else ""
         for row in con.execute(text(
                 "SELECT r.normalized_id, r.part_index, d.value AS domain, r.page_id, r.global_source_id, r.source_type, "
                 "r.match_type, r.confidence, gs.reliability_score, gs.verdict FROM citation_source_resolution r "
                 "JOIN domains d ON d.id = r.domain_id LEFT JOIN global_sources gs USING (global_source_id) "
-                f"WHERE r.normalized_id = ANY(:ids) AND {page_visible('r')} ORDER BY r.normalized_id, r.part_index, d.value, r.page_id"),
-                {"ids": nc_ids}).mappings().all():
+                f"WHERE r.normalized_id = ANY(:ids) AND {page_visible('r')}{only} ORDER BY r.normalized_id, r.part_index, d.value, r.page_id"),
+                {"ids": nc_ids, "pids": page_ids}).mappings().all():
             r = dict(row)
             out[(r.pop("normalized_id"), r.pop("part_index"))].append(PartResolution(**r))
     return out
@@ -149,10 +156,13 @@ def _resolutions(con, nc_ids: list[int]) -> dict[tuple[int, int], list[PartResol
 def _other_articles(con, nc_ids: list[int]) -> dict[int, list[PageRef]]:
     out = defaultdict(list)
     if nc_ids:
+        # the first OTHER_ARTICLES_MAX (+1, as the caller drops the page itself) per citation; capped
+        # here, as a row_number() window in the SQL made page 736's citations 12x slower (plan §43)
         for nid, dom, pid in con.execute(text(
                 "SELECT DISTINCT ci.normalized_id, d.value, ci.page_id FROM citation_instances ci JOIN domains d ON d.id = ci.domain_id "
                 f"WHERE ci.normalized_id = ANY(:ids) AND {instance_visible('ci')} ORDER BY 1, 2, 3"), {"ids": nc_ids}).all():
-            out[nid].append(PageRef(domain=dom, page_id=pid))
+            if len(out[nid]) <= OTHER_ARTICLES_MAX:
+                out[nid].append(PageRef(domain=dom, page_id=pid))
     return out
 
 
@@ -282,11 +292,11 @@ def _history(db: Database, con, instances: list[dict], page_filter: tuple[str, i
     return out
 
 
-def _instances(con, nc_id: int) -> list[dict]:
+def _instances(con, nc_id: int, limit: int | None = None) -> list[dict]:
     return [dict(r) for r in con.execute(text(
         "SELECT ci.id, d.value AS domain, ci.page_id, ci.raw_sha1, ci.reference_name, ci.reference_type FROM citation_instances ci "
-        f"JOIN domains d ON d.id = ci.domain_id WHERE ci.normalized_id = :n AND {instance_visible('ci')} ORDER BY d.value, ci.page_id, ci.id"),
-        {"n": nc_id}).mappings().all()]
+        f"JOIN domains d ON d.id = ci.domain_id WHERE ci.normalized_id = :n AND {instance_visible('ci')} ORDER BY d.value, ci.page_id, ci.id"
+        + (" LIMIT :l" if limit is not None else "")), {"n": nc_id, "l": limit}).mappings().all()]
 
 
 #: a citation by its hash, unless none of its instances is served (``visibility``): then it is
@@ -300,13 +310,20 @@ def get_citation(db: Database, normalized_sha1: str) -> CitationDetailResponse:
         nc = con.execute(text(_VISIBLE_CITATION), {"s": normalized_sha1}).mappings().first()
         if nc is None:
             raise NotFound("Citation not found")
-        instances = _instances(con, nc["id"])
+        instances = _instances(con, nc["id"], DETAIL_MAX_INSTANCES + 1)
+        truncated = len(instances) > DETAIL_MAX_INSTANCES
+        instances = instances[:DETAIL_MAX_INSTANCES]
+        shown_pages = sorted({i["page_id"] for i in instances})
         links = _links(con, [nc["id"]])
         # template parameters are a function of the normalized text: any page citing it has them
         templates = (_templates(db, instances[0]["domain"], instances[0]["page_id"], {nc["id"]: nc["normalized_sha1"]})
                      if instances else {})
-        parts, resolutions = _parts(con, [nc["id"]], None, None), _resolutions(con, [nc["id"]])
-        history = _history(db, con, instances, None)
+        parts = _parts(con, [nc["id"]], None, None)
+        resolutions = _resolutions(con, [nc["id"]], shown_pages if truncated else None)
+        # the history reads every bucket the citation is in: only for a citation on few pages,
+        # as /citations/{sha}/history does without page_id
+        history_omitted = truncated or len({(i["domain"], i["page_id"]) for i in instances}) > HISTORY_MAX_PAGES
+        history = [] if history_omitted else _history(db, con, instances, None)
     pages = sorted({(i["domain"], i["page_id"]) for i in instances})
     with db.connect() as con:
         titles = page_titles(con, pages)
@@ -318,7 +335,7 @@ def get_citation(db: Database, normalized_sha1: str) -> CitationDetailResponse:
         extracted_links=links.get(nc["id"], []), templates=templates.get(nc["id"], []),
         parts=[GlobalPart(**{k: v for k, v in p.items() if k != "normalized_id"},
                           resolutions=resolutions.get((nc["id"], p["part_index"]), [])) for p in parts.get(nc["id"], [])],
-        history=history,
+        history=history, truncated=truncated, history_omitted=history_omitted,
     )
 
 

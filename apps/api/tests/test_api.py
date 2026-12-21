@@ -271,6 +271,56 @@ def test_unscoped_history_is_limited_by_page_count(client, monkeypatch):
     assert get(client, "/api/v2/citations/short")[0] == 422
 
 
+def test_citation_detail_is_capped(client, monkeypatch):
+    """The most cited citation is on 150k pages: the detail lists the first instances only,
+    and leaves out the history of a citation on many pages (plan §43)."""
+    from wcd_api.queries import citations as q
+
+    sha = get(client, f"/api/v2/pages/{D}/{PAGE_B}/citations")[1]["citations"][0]["normalized_sha1"]
+    s, full = get(client, f"/api/v2/citations/{sha}")
+    assert s == 200 and full["truncated"] is False and full["history_omitted"] is False and full["history"]
+
+    monkeypatch.setattr(q, "HISTORY_MAX_PAGES", 0)
+    s, j = get(client, f"/api/v2/citations/{sha}")
+    assert j["history_omitted"] is True and j["history"] == [] and j["truncated"] is False
+    assert j["instances"] == full["instances"] and j["parts"] == full["parts"]
+
+    monkeypatch.setattr(q, "DETAIL_MAX_INSTANCES", 0)
+    s, j = get(client, f"/api/v2/citations/{sha}")
+    assert s == 200 and j["truncated"] is True and j["history_omitted"] is True
+    assert j["instances"] == [] and j["appears_on_articles"] == []
+    assert all(p["resolutions"] == [] for p in j["parts"])
+    assert get(client, f"/api/v1/citation/{sha}")[1]["truncated"] is True
+
+
+def test_offsets_are_capped(client):
+    from wcd_api.queries import MAX_OFFSET
+
+    path = f"/api/v2/pages/{D}/{PAGE_B}/citations"
+    assert get(client, path, offset=MAX_OFFSET)[0] == 200
+    assert get(client, path, offset=MAX_OFFSET + 1)[0] == 422
+    assert get(client, f"/api/v1/article/{PAGE_B}/citations", offset=MAX_OFFSET + 1)[0] == 422
+
+
+def test_a_query_past_the_statement_timeout_is_a_503(synthetic, monkeypatch):
+    from sqlalchemy import text as sql
+    from wcd_api.queries import pages as q
+
+    settings = Settings(database_url=("postgresql+psycopg2://" + DSN.split("://", 1)[1]), parquet_dir=synthetic["parquet_dir"],
+                        statement_timeout=1)
+
+    def slow(db, domain):
+        with db.connect() as con:
+            con.execute(sql("SELECT pg_sleep(3)"))
+
+    monkeypatch.setattr(q, "get_random_summary", slow)
+    with TestClient(create_app(settings, frontend_dir=None)) as c:
+        with c.app.state.db.connect() as con:
+            assert con.execute(sql("SHOW statement_timeout")).scalar() == "1s"
+        r = c.get("/api/v2/pages/random/summary")
+        assert r.status_code == 503 and r.json()["code"] == 503
+
+
 def test_citation_pages(client):
     # prefer a citation shared between the two pages; any citation of page A checks the single-page case
     cites = [c for rev in (1001, 1002, 1003)
