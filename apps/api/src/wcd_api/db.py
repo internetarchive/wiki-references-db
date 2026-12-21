@@ -27,8 +27,12 @@ from .settings import Settings
 class Database:
     def __init__(self, settings: Settings):
         self.settings = settings
+        # JIT off: every API query is a short index probe, but the visibility predicates'
+        # subplans (queries.visibility) raise plan costs past jit_above_cost, and compiling
+        # then took ~0.4 s of a 40 ms query (plan §42).
         self.engine: Engine = create_engine(settings.database_url, pool_size=settings.pool_size,
-                                            pool_pre_ping=True, hide_parameters=True)
+                                            pool_pre_ping=True, hide_parameters=True,
+                                            connect_args={"options": "-c jit=off"})
         self.parquet_dir = settings.parquet_dir
 
     @contextmanager
