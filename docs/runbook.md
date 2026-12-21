@@ -24,6 +24,7 @@ repository root with `.env` filled in (`example.env`).
 | `MATCH_GLOBAL_CHUNK_ROWS`, `MATCH_GLOBAL_BLOCK_ROWS` | Stage 6d | merged sources per output file of the component build (8M; memory follows it); rows of a fuzzy author+year group per rapidfuzz call (2048) |
 | `MATERIALIZE_CHUNK_ROWS`, `STAGE7_WORK_MEM` | Stage 7 | rows per COPY chunk (500k); Postgres `work_mem` of 7e/7f's whole-table UPDATEs (1GB; one backend, no parallel workers) |
 | `REVISION_BUNDLES_DIR` | Stage 1 | the `.mwrev.zst` bundles, one directory per domain |
+| `BATCH_BYTES`, `EXTRACT_REVISION_TIMEOUT`, `EXTRACT_MAX_SKIPPED` | Stage 1 | revision text per batch (32 MiB); seconds one revision may take to parse before it is skipped (60; 0 = no limit); skipped revisions that fail a shard (more than 10) |
 | `WCD_WORK_DIR`, `DUMPS_MIRROR`, `REVISIONCHEST` | `wcd setup` | root of its run directories (`./wcd-work`); URL prefix of the content-history exports (dumps.wikimedia.org, or a mirror laid out like it); the RevisionChest binary (default: the repo's release build, else `PATH`) |
 | `WCD_RUN_ID` | Stage 6d | this build run's id (`[a-z0-9][a-z0-9_-]{0,39}`, e.g. `enwiki-20261101`); global source ids are written `<run id>.<hash>`. Unset: bare hashes, as the 2026-11 enwiki build. Set it for every new build so its ids cannot be confused with an earlier build's |
 | `REFRESH_*` | `scripts/refresh/run_weekly.sh` | the `wcd refresh` arguments: domain, sync directories, work directory, settings file, `--jobs`, hooks |
@@ -284,6 +285,16 @@ page boundaries first. A worker that crashes or is killed leaves
 `STARTED.txt` + `FAILED.txt` and no `DONE.txt`; `extract-all` reports it,
 exits non-zero, and the next run clears and redoes that shard only.
 
+**One bad revision does not stop a shard.** Wikitext is whatever an editor saved, so
+parsing one revision runs under a time limit (`--revision-timeout`,
+`EXTRACT_REVISION_TIMEOUT`, 60 s; a `SIGALRM` timer, which interrupts Python code but not
+a regex mid-match: the extractor's regexes are linear for that reason). A revision that
+times out or raises is skipped: it gets no rows, as a revision without references would,
+and is listed in the shard's `<stem>.skipped.jsonl` in its staging directory, with its
+page, size and error, and in the log. More than `--max-skipped` (`EXTRACT_MAX_SKIPPED`,
+10) in one shard is a systematic failure, not a bad edit: the shard fails as above.
+`grep -h . $STAGING/*/*.skipped.jsonl` lists what a build skipped.
+
 ### Stage 3 load: parallelism, order, disk
 
 `wcd load` loads `web_resources`, `normalized_citations`, `citation_instances`
@@ -327,7 +338,7 @@ runbook's `max_wal_size` or more, and watch `pg_stat_bgwriter.checkpoints_req`.
 |---|---|---|---|
 | RevisionChest `build` | bundles, metadata file | — (new files) | dump file |
 | `stage0-load` | `domains`, `revision_bundles`, `revisions`, `page_metadata`, article `web_resources`; `revisions/` Parquet | Postgres rows upserted / `ON CONFLICT DO NOTHING`, committed per page batch and per `rev_id` unit (an interrupted load resumes on re-run); the domain's `revisions/` partitions rebuilt from **everything under `--metadata`** | domain |
-| `extract` (`extract-all`) | staging files of the shard; `citation_history/`, `named_ref_uses/`, `revision_signals/` files named after the shard | that shard's files only (`<shard>-<i>.parquet` in every bucket) | shard (one bundle) |
+| `extract` (`extract-all`) | staging files of the shard, and its `<stem>.skipped.jsonl` when it skipped revisions; `citation_history/`, `named_ref_uses/`, `revision_signals/` files named after the shard | that shard's files only (`<shard>-<i>.parquet` in every bucket) | shard (one bundle) |
 | `dedup` | `$STAGING/deduped/*.parquet` | per table (`.done` markers; delete `deduped/` to redo) | staging set |
 | `load` | `containers`, `domains`, `web_resources` (cited), `wiki_templates`, `normalized_citations`, `citation_instances`, `normalized_citation_web_resources`, `template_value_counts`; Parquet `template_params/`, `template_param_index/` | upserts — idempotent, the citation tables committed per Parquet row group (an interrupted load resumes on re-run); the template datasets' domain partitions and that domain's `template_value_counts` replaced | staging set |
 | `parts` | `normalized_citation_parts` | DELETE + INSERT per batch; `--resume` skips citations that already have parts | domain (or all) |
