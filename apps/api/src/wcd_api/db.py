@@ -45,6 +45,12 @@ class Database:
             return None
         return con.execute(text("SELECT id FROM domains WHERE value = :d"), {"d": domain}).scalar()
 
+    def has_pages(self, con: Connection, domain_id: int) -> bool:
+        """Whether the database tracks pages of this domain, i.e. it is a wiki that was
+        collected and not just the host of a cited URL (``domains`` holds both)."""
+        return bool(con.execute(text("SELECT EXISTS (SELECT 1 FROM revisions WHERE domain_id = :d)"),
+                                {"d": domain_id}).scalar())
+
     def domain_value(self, con: Connection, domain_id: int) -> str | None:
         return con.execute(text("SELECT value FROM domains WHERE id = :i"), {"i": domain_id}).scalar()
 

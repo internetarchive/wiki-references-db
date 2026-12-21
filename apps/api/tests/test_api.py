@@ -532,3 +532,36 @@ def test_duckdb_connection_is_confined_to_the_parquet_directory(client):
                 duck.execute(statement).fetchall()
     finally:
         duck.close()
+
+
+# -- /article asks a wiki for a title only when the database tracks that wiki ---------
+
+def test_article_never_fetches_from_a_host_that_is_not_a_tracked_wiki(synthetic):
+    """The host of ``/article?url=`` is the caller's. A host with no row, a host that only
+    has a row because a citation links to it, and a host with a port or credentials are
+    all a 404 before the resolver (the outbound request) is reached."""
+    from sqlalchemy import text
+
+    asked = []
+
+    def recording_resolver(domain, title, user_agent, contact_email):
+        asked.append(domain)
+        return 202 if title == "Second Page" else None
+
+    settings = Settings(database_url=("postgresql+psycopg2://" + DSN.split("://", 1)[1]), parquet_dir=synthetic["parquet_dir"])
+    app = create_app(settings, title_resolver=recording_resolver, frontend_dir=None)
+    cited = "cited-only.example"
+    with TestClient(app) as c:
+        db = c.app.state.db
+        with db.engine.begin() as con:
+            con.execute(text("INSERT INTO domains (value) VALUES (:v)"), {"v": cited})
+        try:
+            for host in ("no-row.example", cited, "127.0.0.1:8000", f"user@{D}", f"{D}:8443", "localhost"):
+                r = c.get("/api/v2/article", params={"url": f"https://{host}/wiki/Second_Page"})
+                assert r.status_code == 404, host
+            assert asked == []
+            assert c.get("/api/v2/article", params={"url": f"https://{D}/wiki/Second_Page"}).status_code == 200
+            assert asked == [D]
+        finally:
+            with db.engine.begin() as con:
+                con.execute(text("DELETE FROM domains WHERE value = :v"), {"v": cited})

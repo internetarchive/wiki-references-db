@@ -40,11 +40,13 @@ def parse_article_url(url: str) -> tuple[str, int | None, str | None]:
 
 
 def resolve_title(domain: str, title: str, user_agent: str, contact_email: str | None, timeout: float = 10.0) -> int | None:
-    """Title → page id through ``https://{domain}/w/api.php`` (follows redirects)."""
+    """Title → page id through ``https://{domain}/w/api.php`` (follows the wiki's page
+    redirects, never an HTTP redirect to another host). The caller has checked that
+    ``domain`` is a wiki in the database (``get_article``)."""
     ua = f"{user_agent} ({contact_email})" if contact_email else user_agent
     r = httpx.get(f"https://{domain}/w/api.php",
                   params={"action": "query", "titles": title, "redirects": 1, "format": "json", "formatversion": 2},
-                  headers={"User-Agent": ua}, timeout=timeout)
+                  headers={"User-Agent": ua}, timeout=timeout, follow_redirects=False)
     r.raise_for_status()
     pages = (r.json().get("query") or {}).get("pages") or []
     for p in pages:
@@ -55,6 +57,13 @@ def resolve_title(domain: str, title: str, user_agent: str, contact_email: str |
 
 def get_article(db: Database, url: str, resolver=resolve_title) -> ArticleResponse:
     domain, page_id, title = parse_article_url(url)
+    # The host comes from the caller: ask it for a title only when it is a wiki the database
+    # tracks. ``domains`` also holds the host of every cited URL, so a row there is not enough
+    # (``Database.has_pages``); the server must not fetch from a host a caller picks.
+    with db.connect() as con:
+        domain_id = db.domain_id(con, domain)
+        if domain_id is None or not db.has_pages(con, domain_id):
+            raise NotFound(f"Unknown domain {domain!r}")
     if page_id is None:
         try:
             page_id = resolver(domain, title, db.settings.user_agent, db.settings.contact_email)
@@ -63,9 +72,6 @@ def get_article(db: Database, url: str, resolver=resolve_title) -> ArticleRespon
         if page_id is None:
             raise NotFound(f"No page titled {title!r} on {domain}")
     with db.connect() as con:
-        domain_id = db.domain_id(con, domain)
-        if domain_id is None:
-            raise NotFound(f"Unknown domain {domain!r}")
         meta = con.execute(text("SELECT page_title, page_namespace FROM page_metadata WHERE domain_id = :d AND page_id = :p"),
                            {"d": domain_id, "p": page_id}).first()
         agg = con.execute(text("SELECT count(*), max(revision_id) FROM revisions WHERE domain_id = :d AND page_id = :p"),

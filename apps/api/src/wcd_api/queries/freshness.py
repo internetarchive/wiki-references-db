@@ -33,7 +33,7 @@ def wiki_revisions_since(domain: str, page_id: int, since: datetime, user_agent:
     ``MAX_COUNTED + 1``: ``[(revision_id, timestamp), …]``. ``None`` when the wiki has no
     such page (deleted)."""
     ua = f"{user_agent} ({contact_email})" if contact_email else user_agent
-    r = httpx.get(f"https://{domain}/w/api.php", headers={"User-Agent": ua}, timeout=timeout, params={
+    r = httpx.get(f"https://{domain}/w/api.php", headers={"User-Agent": ua}, timeout=timeout, follow_redirects=False, params={
         "action": "query", "prop": "revisions", "pageids": page_id, "rvprop": "ids|timestamp",
         "rvlimit": MAX_COUNTED + 1, "rvend": _iso(since), "format": "json", "formatversion": 2,
     })

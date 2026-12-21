@@ -44,7 +44,8 @@ def test_bounded():
 def test_wiki_lookup(monkeypatch):
     seen = {}
 
-    def fake_get(url, params, headers, timeout):
+    def fake_get(url, params, headers, timeout, follow_redirects):
+        assert follow_redirects is False
         seen.update(url=url, params=params, ua=headers["User-Agent"])
         body = {"query": {"pages": [{"pageid": 5, "revisions": [
             {"revid": 30, "timestamp": "2026-12-09T10:00:00Z"}, {"revid": 20, "timestamp": "2026-11-16T04:14:09Z"}]}]}}
@@ -56,6 +57,6 @@ def test_wiki_lookup(monkeypatch):
     assert seen["url"] == "https://en.wikipedia.org/w/api.php" and seen["params"]["rvend"] == "2026-11-16T04:14:09Z"
     assert seen["params"]["pageids"] == 5 and seen["ua"] == "UA/1 (ops@example.org)"
 
-    monkeypatch.setattr(freshness.httpx, "get", lambda url, params, headers, timeout: httpx.Response(
+    monkeypatch.setattr(freshness.httpx, "get", lambda url, params, headers, timeout, follow_redirects: httpx.Response(
         200, json={"query": {"pages": [{"pageid": 5, "missing": True}]}}, request=httpx.Request("GET", url)))
     assert freshness.wiki_revisions_since("en.wikipedia.org", 5, datetime(2026, 1, 1), "UA/1", None) is None
