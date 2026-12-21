@@ -1262,3 +1262,27 @@ Restored by hand:
 **Open.**
 - The replica's catch-up after a long pause frees its WAL only as fast as it replays, 19–80 GB/h. On one disk the pause itself costs the refresh's whole WAL (about 400 GB for an ordinary week). Moving the replica (`proposed_hosting.md`) remains the structural fix.
 - The page-by-page check is most of 7c's time: a Postgres `GROUP BY` over the join.
+
+## 40. Domains are host names; the API's DuckDB and outbound lookups are confined (2026-12-21)
+
+**What.** A domain is used in Parquet paths, in DuckDB statements and, for `/article` and freshness, in the URL of a request to the wiki. The `domains` table holds the collected domains and also the host of every cited URL, which is text a wiki editor chooses. Three changes keep the second kind out of those uses.
+
+- `wcd_schema.parquet.is_partition_domain` / `check_partition_domain`: a partition domain is lowercase letters, digits, dots and hyphens. `partition_dir`, `search_partition_dir` (and so `partition_glob`) and `bind_bucket_views` raise `ValueError` for anything else.
+- `wcd_schema.duckdb.sql_str` quotes the strings that `CREATE VIEW` and `ATTACH` cannot take as parameters; the glob probe in `bind_bucket_views` and the file list of the template report are bound.
+- In the API, `Database.domain_id` answers `None` for a value that is not a host name, so every route returns 404 for it. `Database.duck()` connections read only under `PARQUET_DIR` (`allowed_directories`, `enable_external_access = false`), do not install or load extensions, and have their configuration locked.
+- `/article?url=` checks the host before the title lookup: it must be a domain with tracked revisions (`Database.has_pages`). The title and freshness lookups do not follow HTTP redirects.
+
+**Verification.**
+- Postgres tier: 532 passed, 2 skipped, before the `/article` change; the API and schema tests (167) after it.
+- New schema tests: accepted and rejected domains, no SQL run for a rejected one, a quote in the Parquet directory.
+- New API tests: a planted non-host row in `domains` is a 404 on every page route and the template report; the DuckDB connection reads the page's partition and refuses a file outside `PARQUET_DIR`, a configuration change and an extension load; `/article` never calls the resolver for a host with no row, a cited-only host, or a host with a port or credentials. These fail on the code before the change.
+- Not run on enwiki or against the serving host.
+
+**Decisions taken without asking.**
+- A domain with a port or an uppercase letter is rejected. Every domain in the tests and fixtures is a plain lowercase host name.
+- Only the API's DuckDB connections are confined. The pipeline's write files and attach Postgres.
+- `extract` still records the host of every cited URL in `domains`, whatever it contains; the values are refused where they would be used, not where they are recorded.
+
+**Open.**
+- Whether production `domains` already holds values that are not host names (`SELECT value FROM domains WHERE value !~ '^[a-z0-9.-]+(:[0-9]+)?$'`).
+- A confined DuckDB connection cannot spill to a temporary directory. A request reads one bucket partition under the 1 GB limit, so none should need to.
