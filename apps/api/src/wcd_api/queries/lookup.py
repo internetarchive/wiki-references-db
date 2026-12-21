@@ -13,6 +13,7 @@ from ..models import (
 )
 from . import BadRequest, NotFound
 from .common import page_titles, require_domain_id
+from .visibility import citation_visible
 
 
 def normalize_template_name(name: str) -> str:
@@ -68,11 +69,13 @@ def get_template_report(db: Database, domain: str, template_name: str, parameter
         if tmpl_id is None and not total:
             raise NotFound(f"Template {name!r} not found on {domain}")
         rows = con.execute(text(
-            "SELECT nc.normalized_sha1, nc.reference_normalized, d.value, nc.appears_on_page_id FROM normalized_citations nc "
+            # a citation that is no longer served is left out; a deleted page is not named as where one appears
+            "SELECT nc.normalized_sha1, nc.reference_normalized, d.value, "
+            f"CASE WHEN {_APPEARS_ON_VISIBLE} THEN nc.appears_on_page_id END FROM normalized_citations nc "
             "JOIN domains d ON d.id = nc.appears_on_domain_id "
             # normalized_sha1 is CHAR(40): a text[] parameter would cast the column and skip its index
             # (a parallel scan of the whole table, ~1 minute on enwiki)
-            "WHERE nc.normalized_sha1 = ANY(CAST(:s AS bpchar[])) ORDER BY nc.normalized_sha1"),
+            f"WHERE nc.normalized_sha1 = ANY(CAST(:s AS bpchar[])) AND {citation_visible('nc.id')} ORDER BY nc.normalized_sha1"),
             {"s": shas}).all() if shas else []
         titles = page_titles(con, {(r[2], r[3]) for r in rows if r[3] is not None})
     return TemplateReportResponse(
@@ -82,6 +85,11 @@ def get_template_report(db: Database, domain: str, template_name: str, parameter
                                           appears_on_page_title=titles.get((r[2], r[3]))) for r in rows])
 
 
+#: ``nc.appears_on_*`` names a page the wiki has not deleted
+_APPEARS_ON_VISIBLE = ("NOT EXISTS (SELECT 1 FROM page_tombstones v_ap WHERE v_ap.domain_id = nc.appears_on_domain_id "
+                       "AND v_ap.page_id = nc.appears_on_page_id)")
+
+
 def get_web_resource(db: Database, url: str) -> WebResourceResponse:
     with db.connect() as con:
         wr = con.execute(text("SELECT w.id, w.url, d.value, w.numeric_page_id FROM web_resources w LEFT JOIN domains d ON d.id = w.domain_id "
@@ -89,15 +97,22 @@ def get_web_resource(db: Database, url: str) -> WebResourceResponse:
         if wr is None:
             raise NotFound("Web resource not found")
         rows = con.execute(text("""
-            SELECT nc.normalized_sha1, d.value, nc.appears_on_page_id, r.global_source_id, gs.reliability_score, gs.verdict
+            SELECT nc.normalized_sha1, d.value, CASE WHEN {appears} THEN nc.appears_on_page_id END,
+                   r.global_source_id, gs.reliability_score, gs.verdict
             FROM normalized_citation_web_resources l
             JOIN normalized_citations nc ON nc.id = l.normalized_id
             JOIN domains d ON d.id = nc.appears_on_domain_id
             LEFT JOIN citation_source_resolution r ON r.normalized_id = nc.id
                  AND r.domain_id = nc.appears_on_domain_id AND r.page_id = nc.appears_on_page_id
             LEFT JOIN global_sources gs ON gs.global_source_id = r.global_source_id
-            WHERE l.web_resource_id = :w
-            ORDER BY nc.id, r.part_index"""), {"w": wr[0]}).all()
+            WHERE l.web_resource_id = :w AND {visible}
+            ORDER BY nc.id, r.part_index""".format(appears=_APPEARS_ON_VISIBLE, visible=citation_visible("nc.id"))),
+            {"w": wr[0]}).all()
+        # a URL cited only by citations that are no longer served is unknown, like one never cited
+        if not rows and wr[3] is None and con.execute(text(
+                "SELECT EXISTS (SELECT 1 FROM normalized_citation_web_resources WHERE web_resource_id = :w)"),
+                {"w": wr[0]}).scalar():
+            raise NotFound("Web resource not found")
     # web_resources.id is a row id: used to join, never returned (the URL is the key)
     return WebResourceResponse(
         url=wr[1], domain=wr[2], numeric_page_id=wr[3],

@@ -168,6 +168,7 @@ def build(run: Run) -> None:
     run.wcd("A: match", "match", "--domain", DOMAIN, *run.pq(), "--jobs", JOBS)
     run.wcd("A: materialize", "materialize", "--domain", DOMAIN, *run.pq())
     run.wcd("A: revision-stats", "revision-stats", "--domain", DOMAIN, *run.pq(), "--jobs", JOBS)
+    run.wcd("A: tombstones", "tombstones", "--domain", DOMAIN, *run.pq())
 
 
 def refresh(run: Run) -> None:
@@ -204,6 +205,7 @@ def refresh(run: Run) -> None:
     run.wcd("B: gate 7", "gate", "7", "--domain", DOMAIN, *run.pq())
     run.wcd("B: revision-stats", "revision-stats", "--domain", DOMAIN, *run.pq(), "--jobs", JOBS)
     run.wcd("B: gate 8", "gate", "8", "--domain", DOMAIN, *run.pq())
+    run.wcd("B: tombstones", "tombstones", "--domain", DOMAIN, *run.pq())
 
 
 def test_01_build_a(run: Run):

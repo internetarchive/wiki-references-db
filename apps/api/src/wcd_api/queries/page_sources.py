@@ -34,6 +34,7 @@ from ..models import (
 from . import BadRequest
 from .citations import _templates
 from .common import require_domain_id, source_key
+from .visibility import page_source_visible, require_page
 
 ABSENCE_MERGE_DAYS = 7
 STATUSES = ("all", "current", "removed")
@@ -243,13 +244,16 @@ def get_page_sources(db: Database, domain: str, page_id: int, status: str = "all
     if sort not in SORTS and sort != "lasted":
         raise BadRequest(f"sort must be one of {', '.join([*SORTS, 'lasted'])}")
     where = {"all": "", "current": "AND p.is_current", "removed": "AND NOT p.is_current"}[status]
+    where += f" AND {page_source_visible('p')}"
     columns = """p.global_source_id, p.author_key, p.year, p.title, p.extracted_doi, p.extracted_isbn, p.extracted_pmid,
                  p.extracted_pmc, p.extracted_arxiv, p.extracted_wikidata_qid, p.extracted_librarybase_id, p.extracted_url,
                  p.source_type, p.match_type, p.first_seen, p.last_seen, p.is_current, gs.n_pages, gs.canonical_part_sha1"""
     with db.connect() as con:
         domain_id = require_domain_id(db, con, domain)
+        require_page(con, domain, domain_id, page_id)
         n_all, n_cur = con.execute(text(
-            "SELECT count(*), count(*) FILTER (WHERE is_current) FROM page_source_summary WHERE domain_id = :d AND page_id = :p"),
+            "SELECT count(*), count(*) FILTER (WHERE p.is_current) FROM page_source_summary p WHERE p.domain_id = :d AND p.page_id = :p "
+            f"AND {page_source_visible('p')}"),
             {"d": domain_id, "p": page_id}).one()
         if sort == "lasted":
             # every matching source, ranked below by how long it actually lasted on the page

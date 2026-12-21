@@ -193,6 +193,8 @@ def test_08_revision_stats(run: Run):
     run.wcd("revision-stats", "revision-stats", "--domain", DOMAIN, "--parquet-dir", str(run.parquet),
             "--jobs", JOBS)
     run.wcd("gate 8", "gate", "8", "--domain", DOMAIN, "--parquet-dir", str(run.parquet))
+    # the shard is built from a dump, which has no log events: the tombstone tables stay empty
+    run.wcd("tombstones", "tombstones", "--domain", DOMAIN, "--parquet-dir", str(run.parquet))
 
 
 # ---------------------------------------------------------------------------

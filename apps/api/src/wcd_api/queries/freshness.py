@@ -22,6 +22,7 @@ from sqlalchemy import text
 from ..db import Database
 from ..models import PageFreshnessResponse
 from . import NotFound, Unavailable
+from .visibility import require_page, revision_visible
 
 #: edits since the tracked revision are counted up to this many ("50 or more")
 MAX_COUNTED = 50
@@ -90,7 +91,9 @@ def get_freshness(db: Database, domain: str, page_id: int, lookup=wiki_revisions
         domain_id = db.domain_id(con, domain)
         if domain_id is None:
             raise NotFound(f"Unknown domain {domain!r}")
+        require_page(con, domain, domain_id, page_id)
         row = con.execute(text("SELECT revision_id, revision_timestamp FROM revisions WHERE domain_id = :d AND page_id = :p "
+                               f"AND {revision_visible('revisions')} "
                                "ORDER BY revision_timestamp DESC, revision_id DESC LIMIT 1"),
                           {"d": domain_id, "p": page_id}).first()
     if row is None:

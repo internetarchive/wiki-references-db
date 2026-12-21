@@ -5,6 +5,7 @@ from sqlalchemy.engine import Connection
 
 from ..models import PageHeader
 from . import NotFound
+from .visibility import page_visible, require_page, revision_visible
 
 TYPE_LABELS = {0: "other", 1: "inline", 2: "endnote"}
 
@@ -54,7 +55,8 @@ def page_titles(con: Connection, pages) -> dict[tuple[str, int], str]:
         return {}
     rows = con.execute(text(
         "SELECT q.dom, q.pid, m.page_title FROM unnest(CAST(:doms AS text[]), CAST(:pids AS integer[])) AS q(dom, pid) "
-        "JOIN domains d ON d.value = q.dom JOIN page_metadata m ON m.domain_id = d.id AND m.page_id = q.pid"),
+        "JOIN domains d ON d.value = q.dom JOIN page_metadata m ON m.domain_id = d.id AND m.page_id = q.pid "
+        f"WHERE {page_visible('m')}"),
         {"doms": [d for d, _ in pairs], "pids": [p for _, p in pairs]}).all()
     return {(r[0], r[1]): r[2] for r in rows if r[2] is not None}
 
@@ -67,14 +69,16 @@ def require_domain_id(db, con: Connection, domain: str) -> int:
 
 
 def page_header(con: Connection, domain: str, domain_id: int, page_id: int) -> PageHeader:
-    """page_metadata + the revisions aggregate (count, first/latest timestamp).
-    A page the database does not know is a 404."""
+    """page_metadata + the revisions aggregate (count, first/latest timestamp) over the
+    revisions that are not hidden. A page the database does not know, or one the wiki
+    has deleted, is a 404."""
+    require_page(con, domain, domain_id, page_id)
     meta = con.execute(text(
         "SELECT page_title, page_namespace FROM page_metadata WHERE domain_id = :d AND page_id = :p"),
         {"d": domain_id, "p": page_id}).first()
     agg = con.execute(text(
         "SELECT count(*), min(revision_timestamp), max(revision_timestamp) FROM revisions "
-        "WHERE domain_id = :d AND page_id = :p"), {"d": domain_id, "p": page_id}).first()
+        f"WHERE domain_id = :d AND page_id = :p AND {revision_visible('revisions')}"), {"d": domain_id, "p": page_id}).first()
     if meta is None and (agg is None or agg[0] == 0):
         raise NotFound(f"Page {page_id} on {domain} not found")
     return PageHeader(
@@ -85,7 +89,7 @@ def page_header(con: Connection, domain: str, domain_id: int, page_id: int) -> P
 
 
 def latest_revision(con: Connection, domain_id: int, page_id: int):
-    """(revision_id, timestamp) of the page's latest revision by timestamp, or None."""
+    """(revision_id, timestamp) of the page's latest revision that is not hidden, by timestamp, or None."""
     return con.execute(text(
-        "SELECT revision_id, revision_timestamp FROM revisions WHERE domain_id = :d AND page_id = :p "
+        f"SELECT revision_id, revision_timestamp FROM revisions WHERE domain_id = :d AND page_id = :p AND {revision_visible('revisions')} "
         "ORDER BY revision_timestamp DESC, revision_id DESC LIMIT 1"), {"d": domain_id, "p": page_id}).first()

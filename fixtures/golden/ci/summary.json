@@ -28,6 +28,15 @@
     "verdict:questionable": 236
   },
   "snapshots": {
+    "pg.citation_instance_tombstones": {
+      "rows": 0,
+      "columns": [
+        "citation_instance_id",
+        "domain_id",
+        "page_id"
+      ],
+      "stored": "full"
+    },
     "pg.citation_instances": {
       "rows": 8700,
       "columns": [
@@ -252,6 +261,16 @@
       ],
       "stored": "full"
     },
+    "pg.page_tombstones": {
+      "rows": 0,
+      "columns": [
+        "domain_id",
+        "page_id",
+        "since",
+        "rcid"
+      ],
+      "stored": "full"
+    },
     "pg.ref_name_links": {
       "rows": 2717,
       "columns": [
@@ -269,6 +288,17 @@
       "rows": 1,
       "columns": [
         "file_path"
+      ],
+      "stored": "full"
+    },
+    "pg.revision_tombstones": {
+      "rows": 0,
+      "columns": [
+        "domain_id",
+        "revision_id",
+        "page_id",
+        "since",
+        "rcid"
       ],
       "stored": "full"
     },
@@ -630,25 +660,26 @@
     }
   },
   "timings_seconds": {
-    "init-db --no-indexes": 0.32,
-    "stage0-load": 3.27,
-    "gate 0": 0.08,
-    "extract-all": 81.41,
-    "dedup": 0.23,
-    "load": 10.03,
-    "gate 3": 0.39,
-    "init-db --add-indexes": 3.8,
-    "parts": 3.94,
-    "gate 4": 0.07,
-    "denorm-export": 0.83,
-    "ref-name-links": 2.9,
-    "gate 5": 0.62,
-    "match": 9.89,
-    "gate 6": 0.21,
-    "materialize": 6.79,
-    "gate 7": 0.17,
-    "revision-stats": 1.23,
-    "gate 8": 0.05
+    "init-db --no-indexes": 0.09,
+    "stage0-load": 0.74,
+    "gate 0": 0.04,
+    "extract-all": 44.33,
+    "dedup": 0.15,
+    "load": 4.4,
+    "gate 3": 0.24,
+    "init-db --add-indexes": 0.09,
+    "parts": 2.31,
+    "gate 4": 0.03,
+    "denorm-export": 0.55,
+    "ref-name-links": 1.77,
+    "gate 5": 0.45,
+    "match": 7.25,
+    "gate 6": 0.11,
+    "materialize": 4.33,
+    "gate 7": 0.08,
+    "revision-stats": 0.89,
+    "gate 8": 0.02,
+    "tombstones": 0.01
   },
-  "recorded": "2026-12-01T00:47:01+00:00"
+  "recorded": "2026-12-21T20:30:07+00:00"
 }

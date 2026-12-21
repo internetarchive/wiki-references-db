@@ -11,6 +11,7 @@ from ..db import Database
 from ..models import ArticleResponse
 from . import BadRequest, NotFound, Unavailable
 from .common import page_url
+from .visibility import require_page, revision_visible
 
 _WIKI_PATH = re.compile(r"^/wiki/(.+)$")
 
@@ -72,9 +73,11 @@ def get_article(db: Database, url: str, resolver=resolve_title) -> ArticleRespon
         if page_id is None:
             raise NotFound(f"No page titled {title!r} on {domain}")
     with db.connect() as con:
+        require_page(con, domain, domain_id, page_id)
         meta = con.execute(text("SELECT page_title, page_namespace FROM page_metadata WHERE domain_id = :d AND page_id = :p"),
                            {"d": domain_id, "p": page_id}).first()
-        agg = con.execute(text("SELECT count(*), max(revision_id) FROM revisions WHERE domain_id = :d AND page_id = :p"),
+        agg = con.execute(text("SELECT count(*), max(revision_id) FROM revisions WHERE domain_id = :d AND page_id = :p "
+                               f"AND {revision_visible('revisions')}"),
                           {"d": domain_id, "p": page_id}).first()
         if meta is None and not agg[0]:
             raise NotFound(f"Page {page_id} on {domain} is not in the database")

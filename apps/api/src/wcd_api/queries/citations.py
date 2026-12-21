@@ -21,6 +21,9 @@ from ..models import (
 )
 from . import BadRequest, NotFound
 from .common import TYPE_LABELS, page_titles, page_url, require_domain_id
+from .visibility import (
+    citation_visible, hidden_revisions, instance_visible, page_visible, require_page, revision_visible,
+)
 
 #: an unscoped history reads one citation_history bucket per page the citation is on (~0.35 s
 #: each on enwiki; a citation on 120k pages took 3 minutes), so past this many pages it needs
@@ -39,13 +42,14 @@ PART_COLS = ("part_index", "part_type", "norm_subtype", "template_name", "templa
 def get_revisions(db: Database, domain: str, page_id: int, limit: int = 100, offset: int = 0) -> PageRevisionsResponse:
     with db.connect() as con:
         domain_id = require_domain_id(db, con, domain)
-        total = con.execute(text("SELECT count(*) FROM revisions WHERE domain_id = :d AND page_id = :p"),
-                            {"d": domain_id, "p": page_id}).scalar() or 0
+        require_page(con, domain, domain_id, page_id)
+        total = con.execute(text("SELECT count(*) FROM revisions WHERE domain_id = :d AND page_id = :p "
+                                 f"AND {revision_visible('revisions')}"), {"d": domain_id, "p": page_id}).scalar() or 0
         if total == 0:
             raise NotFound(f"Page {page_id} on {domain} not found")
         revs = con.execute(text(
             "SELECT revision_id, revision_timestamp, parent_revision_id FROM revisions "
-            "WHERE domain_id = :d AND page_id = :p ORDER BY revision_timestamp, revision_id LIMIT :l OFFSET :o"),
+            f"WHERE domain_id = :d AND page_id = :p AND {revision_visible('revisions')} ORDER BY revision_timestamp, revision_id LIMIT :l OFFSET :o"),
             {"d": domain_id, "p": page_id, "l": limit, "o": offset}).all()
     counts: dict[int, int] = {}
     if revs and db.has_dataset("citation_history", domain):
@@ -135,7 +139,7 @@ def _resolutions(con, nc_ids: list[int]) -> dict[tuple[int, int], list[PartResol
                 "SELECT r.normalized_id, r.part_index, d.value AS domain, r.page_id, r.global_source_id, r.source_type, "
                 "r.match_type, r.confidence, gs.reliability_score, gs.verdict FROM citation_source_resolution r "
                 "JOIN domains d ON d.id = r.domain_id LEFT JOIN global_sources gs USING (global_source_id) "
-                "WHERE r.normalized_id = ANY(:ids) ORDER BY r.normalized_id, r.part_index, d.value, r.page_id"),
+                f"WHERE r.normalized_id = ANY(:ids) AND {page_visible('r')} ORDER BY r.normalized_id, r.part_index, d.value, r.page_id"),
                 {"ids": nc_ids}).mappings().all():
             r = dict(row)
             out[(r.pop("normalized_id"), r.pop("part_index"))].append(PartResolution(**r))
@@ -147,7 +151,7 @@ def _other_articles(con, nc_ids: list[int]) -> dict[int, list[PageRef]]:
     if nc_ids:
         for nid, dom, pid in con.execute(text(
                 "SELECT DISTINCT ci.normalized_id, d.value, ci.page_id FROM citation_instances ci JOIN domains d ON d.id = ci.domain_id "
-                "WHERE ci.normalized_id = ANY(:ids) ORDER BY 1, 2, 3"), {"ids": nc_ids}).all():
+                f"WHERE ci.normalized_id = ANY(:ids) AND {instance_visible('ci')} ORDER BY 1, 2, 3"), {"ids": nc_ids}).all():
             out[nid].append(PageRef(domain=dom, page_id=pid))
     return out
 
@@ -160,7 +164,10 @@ def get_citations(db: Database, domain: str, page_id: int, revision_id: int | No
                   limit: int = 100, offset: int = 0) -> PageCitationsResponse:
     with db.connect() as con:
         domain_id = require_domain_id(db, con, domain)
+        require_page(con, domain, domain_id, page_id)
+        # hidden revisions are not revisions of the page here: asking for one is a 404
         revs = con.execute(text("SELECT revision_id, revision_timestamp FROM revisions WHERE domain_id = :d AND page_id = :p "
+                                f"AND {revision_visible('revisions')} "
                                 "ORDER BY revision_timestamp, revision_id"), {"d": domain_id, "p": page_id}).all()
         if not revs:
             raise NotFound(f"Page {page_id} on {domain} has no revisions")
@@ -249,6 +256,12 @@ def _history(db: Database, con, instances: list[dict], page_filter: tuple[str, i
     out = []
     if not by_part:
         return out
+    # the hidden revisions of the pages involved, per domain
+    hidden: dict[str, list[int]] = {}
+    for dom in {d for d, _ in by_part}:
+        domain_id = db.domain_id(con, dom)
+        pids = {i["page_id"] for i in instances if i["domain"] == dom}
+        hidden[dom] = hidden_revisions(con, domain_id, pids) if domain_id is not None else []
     duck = db.duck()
     try:
         for (dom, bucket), ids in by_part.items():
@@ -258,9 +271,10 @@ def _history(db: Database, con, instances: list[dict], page_filter: tuple[str, i
             bind_bucket_views(duck, db.parquet_dir, dom, bucket, ("citation_history", "revisions"))
             for pid, rid, rts in duck.execute("""
                     SELECT h.page_id, h.revision_id, r.revision_timestamp
-                    FROM (SELECT DISTINCT page_id, revision_id FROM citation_history WHERE citation_instance_id IN (SELECT unnest(?::BIGINT[]))) h
+                    FROM (SELECT DISTINCT page_id, revision_id FROM citation_history WHERE citation_instance_id IN (SELECT unnest(?::BIGINT[]))
+                          AND revision_id NOT IN (SELECT unnest(?::BIGINT[]))) h
                     LEFT JOIN revisions r ON r.revision_id = h.revision_id
-                    ORDER BY r.revision_timestamp, h.revision_id""", [ids]).fetchall():
+                    ORDER BY r.revision_timestamp, h.revision_id""", [ids, hidden.get(dom, [])]).fetchall():
                 out.append(HistoryEntry(domain=dom, page_id=pid, revision_id=rid, revision_timestamp=rts))
     finally:
         duck.close()
@@ -271,14 +285,19 @@ def _history(db: Database, con, instances: list[dict], page_filter: tuple[str, i
 def _instances(con, nc_id: int) -> list[dict]:
     return [dict(r) for r in con.execute(text(
         "SELECT ci.id, d.value AS domain, ci.page_id, ci.raw_sha1, ci.reference_name, ci.reference_type FROM citation_instances ci "
-        "JOIN domains d ON d.id = ci.domain_id WHERE ci.normalized_id = :n ORDER BY d.value, ci.page_id, ci.id"),
+        f"JOIN domains d ON d.id = ci.domain_id WHERE ci.normalized_id = :n AND {instance_visible('ci')} ORDER BY d.value, ci.page_id, ci.id"),
         {"n": nc_id}).mappings().all()]
+
+
+#: a citation by its hash, unless none of its instances is served (``visibility``): then it is
+#: not found, as if the text had never been collected
+_VISIBLE_CITATION = ("SELECT nc.id, nc.normalized_sha1, nc.reference_normalized, nc.citation_type FROM normalized_citations nc "
+                     f"WHERE nc.normalized_sha1 = :s AND {citation_visible('nc.id')}")
 
 
 def get_citation(db: Database, normalized_sha1: str) -> CitationDetailResponse:
     with db.connect() as con:
-        nc = con.execute(text("SELECT id, normalized_sha1, reference_normalized, citation_type FROM normalized_citations "
-                              "WHERE normalized_sha1 = :s"), {"s": normalized_sha1}).mappings().first()
+        nc = con.execute(text(_VISIBLE_CITATION), {"s": normalized_sha1}).mappings().first()
         if nc is None:
             raise NotFound("Citation not found")
         instances = _instances(con, nc["id"])
@@ -308,7 +327,7 @@ def get_citation_history(db: Database, normalized_sha1: str, domain: str | None,
     """Every revision (on every page, or on one page) that contains the citation, oldest
     first; ``total`` counts them all, ``limit``/``offset`` page through them."""
     with db.connect() as con:
-        nc_id = con.execute(text("SELECT id FROM normalized_citations WHERE normalized_sha1 = :s"), {"s": normalized_sha1}).scalar()
+        nc_id = con.execute(text(_VISIBLE_CITATION), {"s": normalized_sha1}).scalar()
         if nc_id is None:
             raise NotFound("Citation not found")
         instances = _instances(con, nc_id)
@@ -332,20 +351,19 @@ def get_citation_pages(db: Database, normalized_sha1: str, limit: int = 100, off
     with how many distinct instances each page has and the ref names they use.
     Postgres only: no revision scan, so it stays fast for widely shared citations."""
     with db.connect() as con:
-        nc = con.execute(text("SELECT id, normalized_sha1, reference_normalized, citation_type FROM normalized_citations "
-                              "WHERE normalized_sha1 = :s"), {"s": normalized_sha1}).mappings().first()
+        nc = con.execute(text(_VISIBLE_CITATION), {"s": normalized_sha1}).mappings().first()
         if nc is None:
             raise NotFound("Citation not found")
-        total = con.execute(text("SELECT count(*) FROM (SELECT DISTINCT domain_id, page_id FROM citation_instances "
-                                 "WHERE normalized_id = :n) t"), {"n": nc["id"]}).scalar() or 0
+        total = con.execute(text("SELECT count(*) FROM (SELECT DISTINCT ci.domain_id, ci.page_id FROM citation_instances ci "
+                                 f"WHERE ci.normalized_id = :n AND {instance_visible('ci')}) t"), {"n": nc["id"]}).scalar() or 0
         rows = con.execute(text("""
             SELECT d.value AS domain, p.page_id, m.page_title, p.n_instances, p.names
-            FROM (SELECT domain_id, page_id, count(*) AS n_instances,
-                         array_remove(array_agg(DISTINCT reference_name), NULL) AS names
-                  FROM citation_instances WHERE normalized_id = :n GROUP BY 1, 2) p
+            FROM (SELECT ci.domain_id, ci.page_id, count(*) AS n_instances,
+                         array_remove(array_agg(DISTINCT ci.reference_name), NULL) AS names
+                  FROM citation_instances ci WHERE ci.normalized_id = :n AND {visible} GROUP BY 1, 2) p
             JOIN domains d ON d.id = p.domain_id
             LEFT JOIN page_metadata m ON m.domain_id = p.domain_id AND m.page_id = p.page_id
-            ORDER BY m.page_title NULLS LAST, d.value, p.page_id LIMIT :l OFFSET :o"""),
+            ORDER BY m.page_title NULLS LAST, d.value, p.page_id LIMIT :l OFFSET :o""".format(visible=instance_visible("ci"))),
             {"n": nc["id"], "l": limit, "o": offset}).mappings().all()
     return CitationPagesResponse(
         normalized_sha1=nc["normalized_sha1"], reference_normalized=nc["reference_normalized"], citation_type=nc["citation_type"],

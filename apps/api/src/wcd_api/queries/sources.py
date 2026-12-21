@@ -16,6 +16,7 @@ from wcd_schema.ids import split_global_source_id
 from ..models import CanonicalPart, GlobalSourceResponse, SourceLookupResponse, SourceUsagePage, SourceUsagePagesResponse
 from . import BadRequest, NotFound
 from .common import SOURCE_KEY_FALLBACK, SOURCE_KEY_ORDER, page_url, source_key, source_label
+from .visibility import citation_visible, page_source_visible, page_visible, source_visible
 
 _GS_COLS = ("global_source_id, source_type, match_type, confidence, author_key, year, title, extracted_doi, "
             "extracted_isbn, extracted_pmid, extracted_pmc, extracted_arxiv, extracted_wikidata_qid, "
@@ -24,7 +25,9 @@ _GS_COLS = ("global_source_id, source_type, match_type, confidence, author_key, 
 
 
 def _global_source(con, global_source_id: str):
-    row = con.execute(text(f"SELECT {_GS_COLS} FROM global_sources WHERE global_source_id = :g"),
+    # a source cited only on deleted pages or in hidden revisions is unknown here
+    row = con.execute(text(f"SELECT {_GS_COLS} FROM global_sources WHERE global_source_id = :g "
+                           f"AND {source_visible('global_sources.global_source_id')}"),
                       {"g": global_source_id}).mappings().first()
     if row is None:
         raise NotFound(f"Unknown global source {global_source_id!r}")
@@ -51,8 +54,9 @@ def get_source(db: Database, global_source_id: str) -> GlobalSourceResponse:
             JOIN normalized_citations nc ON nc.id = r.normalized_id
             JOIN domains d ON d.id = r.domain_id
             JOIN normalized_citation_parts p ON p.normalized_id = r.normalized_id AND p.part_index = r.part_index
-            WHERE r.global_source_id = :g AND p.part_sha1 = :sha
-            ORDER BY r.is_canonical DESC, r.domain_id, r.page_id, r.normalized_id, r.part_index LIMIT 1"""),
+            WHERE r.global_source_id = :g AND p.part_sha1 = :sha AND {page} AND {citation}
+            ORDER BY r.is_canonical DESC, r.domain_id, r.page_id, r.normalized_id, r.part_index LIMIT 1""".format(
+                page=page_visible("r"), citation=citation_visible("nc.id"))),
             {"g": global_source_id, "sha": row["canonical_part_sha1"]}).first()
     return _source_response(
         db, row, CanonicalPart(domain=canon[0], page_id=canon[1], normalized_sha1=canon[2], part_index=canon[3]) if canon else None)
@@ -132,8 +136,10 @@ def lookup_sources(db: Database, identifiers: dict[str, str | None], limit: int 
         # one equality per candidate form: every lookup column has an index usable for "="
         # (the DOI and URL ones are hash indexes)
         for cand in candidates:
-            total += con.execute(text(f"SELECT count(*) FROM global_sources WHERE {col} = :v"), {"v": cand}).scalar() or 0
-            rows += con.execute(text(f"SELECT {_GS_COLS} FROM global_sources WHERE {col} = :v "
+            visible = source_visible("global_sources.global_source_id")
+            total += con.execute(text(f"SELECT count(*) FROM global_sources WHERE {col} = :v AND {visible}"),
+                                 {"v": cand}).scalar() or 0
+            rows += con.execute(text(f"SELECT {_GS_COLS} FROM global_sources WHERE {col} = :v AND {visible} "
                                      "ORDER BY n_total_citations DESC NULLS LAST, global_source_id"),
                                 {"v": cand}).mappings().all()
     return SourceLookupResponse(identifier=scheme, value=candidates[0], total=int(total),
@@ -146,7 +152,7 @@ SELECT d.value AS domain, p.page_id, m.page_title, m.page_namespace,
 FROM page_source_summary p
 JOIN domains d ON d.id = p.domain_id
 LEFT JOIN page_metadata m ON m.domain_id = p.domain_id AND m.page_id = p.page_id
-WHERE p.global_source_id = :g {exclude}
+WHERE p.global_source_id = :g AND {visible} {exclude}
 ORDER BY p.n_citations DESC, p.last_seen DESC NULLS LAST, d.value, p.page_id
 LIMIT :limit OFFSET :offset
 """
@@ -165,9 +171,9 @@ def get_source_pages(db: Database, global_source_id: str, exclude_domain: str | 
             else:
                 exclude = "AND p.page_id <> :xp"
                 params["xp"] = exclude_page_id
-        rows = con.execute(text(_PAGES_SQL.format(exclude=exclude)), params).mappings().all()
-        total = con.execute(text("SELECT count(*) FROM page_source_summary WHERE global_source_id = :g"),
-                            {"g": global_source_id}).scalar() or 0
+        rows = con.execute(text(_PAGES_SQL.format(exclude=exclude, visible=page_source_visible("p"))), params).mappings().all()
+        total = con.execute(text("SELECT count(*) FROM page_source_summary p WHERE p.global_source_id = :g "
+                                 f"AND {page_source_visible('p')}"), {"g": global_source_id}).scalar() or 0
     pages = [SourceUsagePage(url=page_url(r["domain"], r["page_id"]), **{k: r[k] for k in r.keys()}) for r in rows]
     return SourceUsagePagesResponse(global_source_id=global_source_id, source_label=source_label(row),
                                     total_pages=int(row["n_pages"] if row["n_pages"] is not None else total), pages=pages)

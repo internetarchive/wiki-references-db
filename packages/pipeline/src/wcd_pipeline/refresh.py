@@ -132,6 +132,9 @@ def steps(domain: str, snap: Path, staging: Path, prev_deduped: str, parquet_dir
         ("match-global", ["match", "--domain", domain, "--jobs", "1"], False),
         ("materialize", ["materialize", "--domain", domain, "--force", *([] if rematch_all else pages)], False),
         ("revision-stats", ["revision-stats", "--domain", domain, "--jobs", j], False),
+        # what the wiki deleted or hid since: needs the new log events (stage0-load) and the
+        # new revisions' citation_history (extract); before publish, so nothing hidden is served
+        ("tombstones", ["tombstones", "--domain", domain, "--parquet-dir", parquet_dir], False),
     ]
 
 

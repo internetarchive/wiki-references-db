@@ -312,6 +312,53 @@ class LogEvent(Base):
         Index('idx_log_events_page', 'domain_id', 'page_id'),
     )
 
+
+# ---------------------------------------------------------------------------
+# Tombstones: what the wiki has deleted or hidden since it was collected
+# ---------------------------------------------------------------------------
+# Derived from ``log_events`` by ``wcd tombstones`` (``wcd_pipeline.tombstones``), which
+# replaces a domain's rows in all three. Nothing else is rewritten: the bundles, the
+# Parquet tier and the other tables keep the rows, and the API leaves out what these
+# tables name (``wcd_api.queries.visibility``). Keys are ids that survive a rebuild:
+# page id, revision id, and the deterministic citation instance id.
+
+class PageTombstone(Base):
+    """A page the wiki deleted and has not restored."""
+    __tablename__ = 'page_tombstones'
+    domain_id = Column(Integer, nullable=False)
+    page_id = Column(Integer, nullable=False)
+    since = Column(DateTime(timezone=False), nullable=False)   # the deletion's log timestamp
+    rcid = Column(BigInteger, nullable=False)                  # the log event it comes from
+    __table_args__ = (PrimaryKeyConstraint('domain_id', 'page_id', name='pk_page_tombstones'),)
+
+
+class RevisionTombstone(Base):
+    """A revision whose text the wiki has hidden (revision deletion or suppression)."""
+    __tablename__ = 'revision_tombstones'
+    domain_id = Column(Integer, nullable=False)
+    revision_id = Column(BigInteger, nullable=False)
+    page_id = Column(Integer)                                  # null when the revision is not tracked
+    since = Column(DateTime(timezone=False), nullable=False)
+    rcid = Column(BigInteger, nullable=False)
+    __table_args__ = (
+        PrimaryKeyConstraint('domain_id', 'revision_id', name='pk_revision_tombstones'),
+        Index('idx_revision_tombstones_page', 'domain_id', 'page_id'),
+    )
+
+
+class CitationInstanceTombstone(Base):
+    """A citation instance of a page that is not deleted, present only in hidden
+    revisions of it: its text was never in a revision the wiki still shows."""
+    __tablename__ = 'citation_instance_tombstones'
+    citation_instance_id = Column(BigInteger, primary_key=True, autoincrement=False)
+    domain_id = Column(Integer, nullable=False)
+    page_id = Column(Integer, nullable=False)
+    __table_args__ = (Index('idx_ci_tombstones_page', 'domain_id', 'page_id'),)
+
+
+TOMBSTONE_TABLES = ('page_tombstones', 'revision_tombstones', 'citation_instance_tombstones')
+
+
 class NormalizedCitation(Base):
     """One row per distinct normalized reference text (the ``<ref …>`` wrapper
     included). Semantic columns are on ``normalized_citation_parts``."""

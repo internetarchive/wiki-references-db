@@ -18,7 +18,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Connection, Engine
 
 from wcd_schema import parquet as layout
-from wcd_schema.duckdb import bind_bucket_views
+from wcd_schema.duckdb import bind_bucket_views, not_in
 from wcd_schema.ids import page_bucket
 
 from .settings import Settings
@@ -74,9 +74,24 @@ class Database:
         con.execute("SET lock_configuration = true")
         return con
 
+    #: the column naming a revision, per dataset that has one row per revision or more
+    REVISION_COLUMNS = {"revisions": "revision_id", "citation_history": "revision_id", "named_ref_uses": "revision_id",
+                        "page_revision_stats": "rev_id"}
+
     def bind(self, con: duckdb.DuckDBPyConnection, domain: str, page_id: int, names) -> None:
-        """Bind ``names`` (Parquet datasets) to the partition holding ``page_id``."""
-        bind_bucket_views(con, self.parquet_dir, domain, page_bucket(page_id), names)
+        """Bind ``names`` (Parquet datasets) to the partition holding ``page_id``, without
+        what the wiki has hidden on that page since: the rows of its hidden revisions, and
+        the citation instances present only in them (``queries.visibility``)."""
+        from .queries import visibility
+
+        with self.connect() as pg:
+            domain_id = self.domain_id(pg, domain)
+            hidden_revs = visibility.hidden_revisions(pg, domain_id, [page_id]) if domain_id is not None else []
+            hidden_inst = visibility.hidden_instances(pg, domain_id, page_id) if domain_id is not None else []
+        filters = {name: not_in(self.REVISION_COLUMNS[name], hidden_revs) for name in names if name in self.REVISION_COLUMNS}
+        if "citation_instances_denorm" in names:
+            filters["citation_instances_denorm"] = not_in("citation_instance_id", hidden_inst)
+        bind_bucket_views(con, self.parquet_dir, domain, page_bucket(page_id), names, filters)
 
     def has_dataset(self, name: str, domain: str) -> bool:
         return layout.partition_dir(self.parquet_dir, name, domain).is_dir()

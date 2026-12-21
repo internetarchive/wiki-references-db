@@ -92,7 +92,7 @@ def test_runs_resumes_and_hands_over(driver):
     assert refresh.main(first) == 0                   # resumes at load; the before hook ran already
     names = [c[0] for c in calls]
     assert names == ["load", "gate-3", "parts", "denorm-export", "ref-name-links", "match", "match", "match",
-                     "materialize", "revision-stats", "hook"]
+                     "materialize", "revision-stats", "tombstones", "hook"]
     match = [c for c in calls if c[0] == "match"]
     assert match[0][1] == "3GB" and match[0][3] == "9" and match[1][1] is None and match[1][3] == "1"
     assert {c[3] for c in calls if c[0] in ("extract-all", "load", "parts")} == {"16"}

@@ -64,7 +64,7 @@ def register_views(con, parquet_base: str, pg_dsn: str | None = None, *, missing
     return created
 
 
-def bind_bucket_views(con, parquet_base: str, domain: str, bucket: int, names) -> None:
+def bind_bucket_views(con, parquet_base: str, domain: str, bucket: int, names, filters: dict | None = None) -> None:
     """Point each named view at one ``domain=/page_bucket=`` partition (or one
     ``domain=`` partition for domain-partitioned datasets). A missing partition
     becomes an empty view with the dataset's columns, so a bucket with no
@@ -72,7 +72,11 @@ def bind_bucket_views(con, parquet_base: str, domain: str, bucket: int, names) -
 
     ``domain`` must be a host name (``parquet.check_partition_domain``; ``ValueError``
     otherwise): it becomes part of a path and of SQL text, and callers pass values from
-    the ``domains`` table, which also holds the hosts of cited URLs."""
+    the ``domains`` table, which also holds the hosts of cited URLs.
+
+    ``filters`` maps a dataset name to a SQL condition on its rows, written by the
+    caller from values it trusts (``not_in``): the view then holds only the rows that
+    meet it. The API uses it to leave hidden revisions out of every read."""
     from .parquet import SCHEMAS  # local import: pyarrow is cheap but not needed otherwise
 
     domain = check_partition_domain(domain)
@@ -88,15 +92,24 @@ def bind_bucket_views(con, parquet_base: str, domain: str, bucket: int, names) -
             part_cols = ""
         else:
             raise KeyError(name)
+        condition = (filters or {}).get(name)
+        where = f" WHERE {condition}" if condition else ""
         has_files = bool(con.execute("SELECT count(*) FROM glob(?)", [pattern]).fetchone()[0])
         if has_files:
-            con.execute(f"CREATE OR REPLACE VIEW {name.split('/')[-1]} AS SELECT * FROM read_parquet({sql_str(pattern)}, hive_partitioning=true)")
+            con.execute(f"CREATE OR REPLACE VIEW {name.split('/')[-1]} AS SELECT * FROM read_parquet({sql_str(pattern)}, hive_partitioning=true){where}")
         else:
             schema = SCHEMAS.get(name)
             if schema is None:
                 raise FileNotFoundError(pattern)
             cols = ", ".join(f"CAST(NULL AS {_duck_type(f.type)}) AS {f.name}" for f in schema)
             con.execute(f"CREATE OR REPLACE VIEW {name.split('/')[-1]} AS SELECT {part_cols}{cols} WHERE false")
+
+
+def not_in(column: str, ids) -> str | None:
+    """A ``filters`` condition keeping the rows whose integer ``column`` is none of
+    ``ids``; ``None`` when there are no ids. The ids are written as integers."""
+    ids = sorted({int(i) for i in ids})
+    return f"{column} NOT IN ({', '.join(map(str, ids))})" if ids else None
 
 
 def _duck_type(t) -> str:
