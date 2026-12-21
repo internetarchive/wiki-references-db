@@ -9,6 +9,7 @@ request that needs Parquet.
 """
 from __future__ import annotations
 
+import os
 from contextlib import contextmanager
 from typing import Iterator
 
@@ -36,6 +37,12 @@ class Database:
             yield con
 
     def domain_id(self, con: Connection, domain: str) -> int | None:
+        """The id of a wiki's domain, ``None`` when unknown. ``domains`` also holds the host
+        of every cited URL (text any wiki editor chooses), so a value that is not a plain
+        host name is unknown whether or not it has a row: it never reaches a Parquet path
+        or DuckDB SQL (``wcd_schema.parquet.is_partition_domain``)."""
+        if not layout.is_partition_domain(domain):
+            return None
         return con.execute(text("SELECT id FROM domains WHERE value = :d"), {"d": domain}).scalar()
 
     def domain_value(self, con: Connection, domain_id: int) -> str | None:
@@ -46,10 +53,19 @@ class Database:
     def duck(self) -> duckdb.DuckDBPyConnection:
         """A per-request connection, limited: DuckDB's defaults (80 % of RAM and every
         core, per connection) let a few concurrent requests run the host out of
-        memory beside Postgres. A request reads one bucket partition (tens of MB)."""
+        memory beside Postgres. A request reads one bucket partition (tens of MB).
+
+        It is also confined: it can read files under the Parquet directory and nothing
+        else (no other local file, no network, no extension loading), and the
+        configuration is locked, so a query cannot lift any of this."""
         con = duckdb.connect()
         con.execute(f"SET memory_limit = '{self.settings.duckdb_memory_limit}'")
         con.execute(f"SET threads = {int(self.settings.duckdb_threads)}")
+        con.execute("SET autoinstall_known_extensions = false")
+        con.execute("SET autoload_known_extensions = false")
+        con.execute("SET allowed_directories = [?]", [os.path.realpath(self.parquet_dir)])
+        con.execute("SET enable_external_access = false")
+        con.execute("SET lock_configuration = true")
         return con
 
     def bind(self, con: duckdb.DuckDBPyConnection, domain: str, page_id: int, names) -> None:

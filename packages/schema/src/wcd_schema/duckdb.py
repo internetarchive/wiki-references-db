@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import os
 
-from .parquet import DOMAIN_PARTITIONED, GLOBAL, PAGE_PARTITIONED, dataset_glob, partition_glob
+from .parquet import (
+    DOMAIN_PARTITIONED, GLOBAL, PAGE_PARTITIONED, check_partition_domain, dataset_glob, partition_glob,
+)
 
 #: the datasets the API and the cross-engine stages read
 PARQUET_VIEWS = (
@@ -21,6 +23,12 @@ PARQUET_VIEWS = (
 POSTGRES_VIEWS = ("domains", "global_sources", "page_source_summary", "page_metadata")
 
 
+def sql_str(value) -> str:
+    """``value`` as a SQL string literal, for the statements that take no bound
+    parameters (``CREATE VIEW``, ``ATTACH``). Use ``?`` wherever one is accepted."""
+    return "'" + str(value).replace("'", "''") + "'"
+
+
 def _exists(base, name) -> bool:
     return os.path.isdir(os.path.join(base, name))
 
@@ -28,7 +36,7 @@ def _exists(base, name) -> bool:
 def attach_postgres(con, dsn: str, alias: str = "pg", read_only: bool = True) -> None:
     """``ATTACH`` a Postgres database (needs DuckDB's postgres extension)."""
     ro = ", READ_ONLY" if read_only else ""
-    con.execute(f"ATTACH IF NOT EXISTS '{dsn}' AS {alias} (TYPE POSTGRES{ro})")
+    con.execute(f"ATTACH IF NOT EXISTS {sql_str(dsn)} AS {alias} (TYPE POSTGRES{ro})")
 
 
 def register_views(con, parquet_base: str, pg_dsn: str | None = None, *, missing_ok: bool = True) -> list[str]:
@@ -43,7 +51,7 @@ def register_views(con, parquet_base: str, pg_dsn: str | None = None, *, missing
                 continue
             raise FileNotFoundError(os.path.join(parquet_base, name))
         con.execute(
-            f"CREATE OR REPLACE VIEW {name} AS SELECT * FROM read_parquet('{dataset_glob(parquet_base, name)}', hive_partitioning=true)"
+            f"CREATE OR REPLACE VIEW {name} AS SELECT * FROM read_parquet({sql_str(dataset_glob(parquet_base, name))}, hive_partitioning=true)"
         )
         created.append(name)
     if pg_dsn:
@@ -60,24 +68,29 @@ def bind_bucket_views(con, parquet_base: str, domain: str, bucket: int, names) -
     """Point each named view at one ``domain=/page_bucket=`` partition (or one
     ``domain=`` partition for domain-partitioned datasets). A missing partition
     becomes an empty view with the dataset's columns, so a bucket with no
-    ``named_ref_uses`` still joins."""
+    ``named_ref_uses`` still joins.
+
+    ``domain`` must be a host name (``parquet.check_partition_domain``; ``ValueError``
+    otherwise): it becomes part of a path and of SQL text, and callers pass values from
+    the ``domains`` table, which also holds the hosts of cited URLs."""
     from .parquet import SCHEMAS  # local import: pyarrow is cheap but not needed otherwise
 
+    domain = check_partition_domain(domain)
     for name in names:
         if name in PAGE_PARTITIONED:
             pattern = partition_glob(parquet_base, name, domain, bucket)
-            part_cols = f"'{domain}' AS domain, {int(bucket)} AS page_bucket, "
+            part_cols = f"{sql_str(domain)} AS domain, {int(bucket)} AS page_bucket, "
         elif name in DOMAIN_PARTITIONED:
             pattern = partition_glob(parquet_base, name, domain)
-            part_cols = f"'{domain}' AS domain, "
+            part_cols = f"{sql_str(domain)} AS domain, "
         elif name in GLOBAL:
             pattern = dataset_glob(parquet_base, name)
             part_cols = ""
         else:
             raise KeyError(name)
-        has_files = bool(con.execute(f"SELECT count(*) FROM glob('{pattern}')").fetchone()[0])
+        has_files = bool(con.execute("SELECT count(*) FROM glob(?)", [pattern]).fetchone()[0])
         if has_files:
-            con.execute(f"CREATE OR REPLACE VIEW {name.split('/')[-1]} AS SELECT * FROM read_parquet('{pattern}', hive_partitioning=true)")
+            con.execute(f"CREATE OR REPLACE VIEW {name.split('/')[-1]} AS SELECT * FROM read_parquet({sql_str(pattern)}, hive_partitioning=true)")
         else:
             schema = SCHEMAS.get(name)
             if schema is None:

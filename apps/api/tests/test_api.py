@@ -489,3 +489,46 @@ def test_freshness(synthetic):
     with TestClient(create_app(settings, revision_lookup=failing, frontend_dir=None)) as c:
         r = c.get(f"/api/v2/pages/{D}/{PAGE_A}/freshness")
         assert r.status_code == 503 and "latest revision" in r.json()["error"]
+
+
+# -- a domain that is not a host name never reaches DuckDB --------------------------
+
+def test_non_host_domain_is_unknown_even_with_a_row(client, synthetic):
+    """``domains`` holds the host of every cited URL, so a row can carry any text an
+    editor put in a link. Such a value is a 404 on every route, before any Parquet path
+    or DuckDB statement is built from it."""
+    from sqlalchemy import text
+
+    db = client.app.state.db
+    planted = "x'y.example"
+    with db.engine.begin() as con:
+        con.execute(text("INSERT INTO domains (value) VALUES (:v)"), {"v": planted})
+    try:
+        with db.connect() as con:
+            assert db.domain_id(con, planted) is None
+            assert db.domain_id(con, "en.wikipedia.org") is not None
+        for path in ("sources", "summary", "timeline", "top-sources", "revisions", "citations", "freshness"):
+            assert client.get(f"/api/v2/pages/{planted}/101/{path}").status_code == 404, path
+        assert client.get("/api/v2/templates/report", params={
+            "domain": planted, "template": "Cite book", "parameter_key": "title", "parameter_value": "x"}).status_code == 404
+        with pytest.raises(ValueError):
+            db.bind(db.duck(), planted, 101, ("revisions",))
+    finally:
+        with db.engine.begin() as con:
+            con.execute(text("DELETE FROM domains WHERE value = :v"), {"v": planted})
+
+
+def test_duckdb_connection_is_confined_to_the_parquet_directory(client):
+    import duckdb
+
+    db = client.app.state.db
+    duck = db.duck()
+    try:
+        db.bind(duck, "en.wikipedia.org", 101, ("revisions",))
+        assert duck.execute("SELECT count(*) FROM revisions WHERE page_id = 101").fetchone()[0] > 0
+        for statement in ("SELECT * FROM read_text('/etc/hostname')", "SELECT count(*) FROM glob('/etc/*')",
+                          "SET enable_external_access = true", "INSTALL httpfs", "LOAD httpfs"):
+            with pytest.raises(duckdb.Error):
+                duck.execute(statement).fetchall()
+    finally:
+        duck.close()

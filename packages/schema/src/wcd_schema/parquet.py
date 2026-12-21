@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import glob
 import os
+import re
 from pathlib import Path
 
 import pyarrow as pa
@@ -299,15 +300,35 @@ def dataset_dir(base: str | os.PathLike, name: str) -> Path:
     return Path(base) / name
 
 
+#: a partition domain is a wiki's host name: lowercase letters, digits, dots and hyphens,
+#: starting and ending with a letter or digit, with no empty label
+_PARTITION_DOMAIN_RE = re.compile(r"[a-z0-9]+(?:[.-]+[a-z0-9]+)*")
+
+
+def is_partition_domain(domain) -> bool:
+    """Whether ``domain`` may name a ``domain=`` partition. Anything else (a quote, a
+    slash, ``..``, a glob character) must never reach a path or a SQL string: the
+    ``domains`` table also holds the host of every cited URL, which any wiki editor chooses."""
+    return (isinstance(domain, str) and len(domain) <= 253 and ".." not in domain
+            and _PARTITION_DOMAIN_RE.fullmatch(domain) is not None)
+
+
+def check_partition_domain(domain: str) -> str:
+    """``domain``, or ``ValueError`` when it is not a host name (``is_partition_domain``)."""
+    if not is_partition_domain(domain):
+        raise ValueError(f"not a partition domain: {domain!r}")
+    return domain
+
+
 def partition_dir(base: str | os.PathLike, name: str, domain: str, bucket: int | None = None) -> Path:
     """``<base>/<name>/domain=<domain>[/page_bucket=<bucket>]``."""
-    d = dataset_dir(base, name) / f"domain={domain}"
+    d = dataset_dir(base, name) / f"domain={check_partition_domain(domain)}"
     return d if bucket is None else d / f"page_bucket={int(bucket)}"
 
 
 def search_partition_dir(base: str | os.PathLike, name: str, domain: str, bucket: int) -> Path:
     """``<base>/<name>/domain=<domain>/search_bucket=<bucket>`` (``SEARCH_PARTITIONED``)."""
-    return dataset_dir(base, name) / f"domain={domain}" / f"search_bucket={int(bucket)}"
+    return dataset_dir(base, name) / f"domain={check_partition_domain(domain)}" / f"search_bucket={int(bucket)}"
 
 
 def dataset_glob(base: str | os.PathLike, name: str) -> str:

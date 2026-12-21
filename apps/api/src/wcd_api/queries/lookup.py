@@ -49,9 +49,9 @@ def get_template_report(db: Database, domain: str, template_name: str, parameter
         files = glob.glob(str(part / layout.FILE_GLOB))
         total, shas = None, []
         if files:
-            src = f"read_parquet({files!r})"
+            src = "read_parquet(?)"   # the file list is bound, never written into the SQL
             where = "template_name = ? AND parameter_key = ? AND parameter_value = ?"
-            args = [name, parameter_key, parameter_value]
+            args = [files, name, parameter_key, parameter_value]
             if tmpl_id is not None:
                 total = con.execute(text(
                     "SELECT n_citations FROM template_value_counts WHERE wiki_template_id = :w AND parameter_key = :k "
