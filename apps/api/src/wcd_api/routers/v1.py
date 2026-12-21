@@ -13,7 +13,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Path, Query, Request
 
 from .. import models
-from ..queries import NotFound, article, citations, lookup
+from ..queries import MAX_OFFSET, NotFound, article, citations, lookup
 
 router = APIRouter(prefix="/api/v1", tags=["v1 (aliases)"])
 
@@ -39,13 +39,13 @@ def v1_article(request: Request, url: str = Query(...)):
 
 
 @router.get("/article/{page_id}/revisions", response_model=models.PageRevisionsResponse)
-def v1_revisions(request: Request, page_id: int = Path(..., ge=1), limit: int = Query(100, ge=1, le=1000), offset: int = Query(0, ge=0)):
+def v1_revisions(request: Request, page_id: int = Path(..., ge=1), limit: int = Query(100, ge=1, le=1000), offset: int = Query(0, ge=0, le=MAX_OFFSET)):
     return citations.get_revisions(_db(request), _domain(request), page_id, limit, offset)
 
 
 @router.get("/article/{page_id}/citations", response_model=models.V1PageCitationsResponse)
 def v1_citations(request: Request, page_id: int = Path(..., ge=1), revision_id: int | None = Query(None), raw: bool = Query(False),
-                 limit: int = Query(100, ge=1, le=1000), offset: int = Query(0, ge=0)):
+                 limit: int = Query(100, ge=1, le=1000), offset: int = Query(0, ge=0, le=MAX_OFFSET)):
     res = citations.get_citations(_db(request), _domain(request), page_id, revision_id, raw, limit, offset)
     for c in res.citations:
         _v1_template_ids(request, c.templates)
@@ -61,7 +61,7 @@ def v1_citation(request: Request, normalized_sha1: str):
 
 @router.get("/citation/{normalized_sha1}/history", response_model=models.CitationHistoryResponse)
 def v1_citation_history(request: Request, normalized_sha1: str, page_id: int | None = Query(None),
-                        limit: int = Query(10000, ge=1, le=10000), offset: int = Query(0, ge=0)):
+                        limit: int = Query(10000, ge=1, le=10000), offset: int = Query(0, ge=0, le=MAX_OFFSET)):
     # v1 returned every row; with full revision history that can be millions, so it is capped (and pageable)
     return citations.get_citation_history(_db(request), normalized_sha1, _domain(request) if page_id is not None else None, page_id,
                                           limit, offset)
@@ -69,7 +69,7 @@ def v1_citation_history(request: Request, normalized_sha1: str, page_id: int | N
 
 @router.get("/template/{wiki_template_id}/report", response_model=models.V1TemplateReportResponse)
 def v1_template_report(request: Request, wiki_template_id: int, parameter_key: str = Query(...), parameter_value: str = Query(...),
-                       limit: int = Query(100, ge=1, le=1000), offset: int = Query(0, ge=0)):
+                       limit: int = Query(100, ge=1, le=1000), offset: int = Query(0, ge=0, le=MAX_OFFSET)):
     """``wiki_template_id`` is the v1 database's id, translated to the template's name."""
     name = request.app.state.legacy_template_names.get(wiki_template_id)
     if name is None:

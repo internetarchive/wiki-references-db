@@ -1339,3 +1339,30 @@ After both, on the replica: `top-sources` 0.03 s; random summary median 0.004 s,
 **Open.**
 - `/pages/{d}/{p}/sources` on page 736: 1.7 s before §41 and 2.0 s after, not looked into.
 - With `WCD_RUN_ID` set in `.env`, `test_top_sources_and_source_endpoints` fails (its source ids get the run prefix); run the suite with `WCD_RUN_ID=` on a host that has one.
+
+## 43. Per-request limits and a read-only role for the API (2026-12-21)
+
+Found while checking the API for per-request limits. One request for the detail of the most cited citation (150,463 instances, 150,427 pages) ran past 120 s and kept its query running after the client left; the API has 8 workers. The API connected as `jh`, the role that owns every table.
+
+**What.**
+- **`statement_timeout`** on every API connection (`API_STATEMENT_TIMEOUT_SECONDS`, 30 s, next to `jit = off` from §42). A cancelled query is a 503 (`main.py`, on `OperationalError` wrapping `QueryCanceled`; other database errors stay 500).
+- **Citation detail** lists the first `DETAIL_MAX_INSTANCES` (1,000) instances, their pages and the parts' resolutions on those pages; `truncated` says so and `/citations/{sha}/pages` pages through the rest. `history` is left out (`history_omitted`) for a citation on more than `HISTORY_MAX_PAGES` (25) pages, the limit `/history` already has without `page_id`: it reads every bucket the citation is in.
+- **`other_articles`** on a page's citations: at most `OTHER_ARTICLES_MAX` (100) per citation, capped in Python. A `row_number()` window in the SQL made page 736's citations take 18.4 s instead of 1.5 s.
+- **`offset`** is at most `MAX_OFFSET` (100,000) on every paged route (422 beyond).
+- **Role `wcd_api`** on the serving host: `SELECT` on every table, by default privileges on tables `jh` creates later, `default_transaction_read_only`, role-level `statement_timeout` and `idle_in_transaction_session_timeout` (60 s, a backstop to the connection's 30 s), no temporary tables (`TEMPORARY` revoked from `PUBLIC` on `wcd`). It logs in by peer authentication through an ident map (`jh` → `wcd_api`) on the primary and the replica; the service sets `PGUSER=wcd_api` (systemd drop-in), because `scripts/serving/replica.sh` rewrites `DATABASE_URL` on every publish and that URL names no user. `deploy/create_api_role.sql`, `deploy/wcd-api.service` and `deploy/serve.env.example` described the old serving host (database `wiki_references`, owner `wcd`, password over TCP) and now describe this one, with the password form kept as an option.
+
+**Verification.**
+- API and schema tests: 174 passed. New tests (cap and history omission, offsets, a `pg_sleep` past a 1 s timeout answering 503) fail on the code before the change.
+- On the live replica: the 150k-instance citation's detail in 0.8 s (1,000 instances, history omitted; it did not finish in 120 s before); an ordinary citation unchanged, history included; page 736's citations 1.6 s with `other_articles` at most 100 (160 before).
+- The role, live since 2026-12-21: `CREATE TABLE`, `DELETE` and temporary tables are refused, another database is refused at login, and every probed route answers 200 as before (`pg_stat_activity` shows the API's backends as `wcd_api`). `create_api_role.sql` was run in a rolled-back transaction on `wcd_test` with and without a password.
+- The cold-cache cost is still there: listing a 150k-instance citation reads 150k heap rows of `citation_instances` (no index orders them by page), which takes minutes from cold. The timeout bounds it at 30 s and a 503.
+
+**Decisions taken without asking.**
+- 30 s, 1,000 instances, 25 pages, 100 other articles, offset 100,000. The slowest ordinary request measured warm is about 2.6 s.
+- `truncated` and `history_omitted` are new fields with `False` defaults, so existing clients see the same shape.
+- Peer authentication with an ident map rather than a password: no secret to keep, and the API's `DATABASE_URL` stays as `replica.sh` writes it.
+
+**Open.**
+- Rate limits: none in the application; they belong in the reverse proxy, which is not on this host.
+- DuckDB has no query timeout. The routes that read Parquet are bounded by the bucket partition they bind and, for history, by the 25-page limit.
+- A deeper `offset` still scans the rows before it, up to the timeout.

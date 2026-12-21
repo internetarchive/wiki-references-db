@@ -4,7 +4,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Path, Query, Request
 
 from .. import models
-from ..queries import article, citations, freshness, lookup, pages, sources
+from ..queries import MAX_OFFSET, article, citations, freshness, lookup, pages, sources
 from ..queries import page_sources as page_sources_q
 
 router = APIRouter(prefix="/api/v2")
@@ -56,7 +56,7 @@ def page_sources(request: Request, domain: str, page_id: int = Path(..., ge=1),
                  sort: str = Query("longest", description="longest (first to last seen) | lasted (actual time on the page; "
                                                           "single-revision sources last; the article page's removed list) "
                                                           "| uses | recent (recently added)"),
-                 limit: int = Query(10, ge=1, le=50), offset: int = Query(0, ge=0)):
+                 limit: int = Query(10, ge=1, le=50), offset: int = Query(0, ge=0, le=MAX_OFFSET)):
     """Every source cited on the page, with its time on the page (intervals and the added /
     removed / restored / form-change events) and each wikitext form it was cited in."""
     return page_sources_q.get_page_sources(_db(request), domain, page_id, status, sort, limit, offset)
@@ -71,7 +71,7 @@ def source_lookup(request: Request,
                   librarybase: str | None = Query(None, description="LibraryBase item id (Q…), not a Wikidata id"),
                   url: str | None = Query(None),
                   key: str | None = Query(None, description="a source_key, scheme:value (e.g. doi:10.1093/mnras/108.3.252, part:<sha1>)"),
-                  limit: int = Query(20, ge=1, le=100), offset: int = Query(0, ge=0)):
+                  limit: int = Query(20, ge=1, le=100), offset: int = Query(0, ge=0, le=MAX_OFFSET)):
     """Global sources by standardized identifier: the durable way to refer to a source
     (``global_source_id`` is a per-build handle). Exactly one identifier parameter."""
     return sources.lookup_sources(_db(request), {"doi": doi, "isbn": isbn, "pmid": pmid, "pmc": pmc, "arxiv": arxiv,
@@ -87,7 +87,7 @@ def source(request: Request, global_source_id: str = Path(..., min_length=1)):
 @router.get("/sources/{global_source_id}/pages", response_model=models.SourceUsagePagesResponse, tags=["sources"])
 def source_pages(request: Request, global_source_id: str = Path(..., min_length=1),
                  exclude_domain: str | None = Query(None), exclude_page_id: int | None = Query(None, ge=1),
-                 limit: int = Query(10, ge=1, le=50), offset: int = Query(0, ge=0)):
+                 limit: int = Query(10, ge=1, le=50), offset: int = Query(0, ge=0, le=MAX_OFFSET)):
     return sources.get_source_pages(_db(request), global_source_id, exclude_domain, exclude_page_id, limit, offset)
 
 
@@ -95,7 +95,7 @@ def source_pages(request: Request, global_source_id: str = Path(..., min_length=
 
 @router.get("/pages/{domain}/{page_id}/revisions", response_model=models.PageRevisionsResponse, tags=["revisions"])
 def page_revisions(request: Request, domain: str, page_id: int = Path(..., ge=1),
-                   limit: int = Query(100, ge=1, le=1000), offset: int = Query(0, ge=0)):
+                   limit: int = Query(100, ge=1, le=1000), offset: int = Query(0, ge=0, le=MAX_OFFSET)):
     return citations.get_revisions(_db(request), domain, page_id, limit, offset)
 
 
@@ -103,7 +103,7 @@ def page_revisions(request: Request, domain: str, page_id: int = Path(..., ge=1)
             response_model_exclude_none=False, tags=["citations"])
 def page_citations(request: Request, domain: str, page_id: int = Path(..., ge=1),
                    revision_id: int | None = Query(None), raw: bool = Query(False),
-                   limit: int = Query(100, ge=1, le=1000), offset: int = Query(0, ge=0)):
+                   limit: int = Query(100, ge=1, le=1000), offset: int = Query(0, ge=0, le=MAX_OFFSET)):
     return citations.get_citations(_db(request), domain, page_id, revision_id, raw, limit, offset)
 
 
@@ -115,13 +115,13 @@ def citation(request: Request, normalized_sha1: str = Path(..., min_length=40, m
 @router.get("/citations/{normalized_sha1}/history", response_model=models.CitationHistoryResponse, tags=["citations"])
 def citation_history(request: Request, normalized_sha1: str = Path(..., min_length=40, max_length=40),
                      domain: str | None = Query(None), page_id: int | None = Query(None),
-                     limit: int = Query(1000, ge=1, le=10000), offset: int = Query(0, ge=0)):
+                     limit: int = Query(1000, ge=1, le=10000), offset: int = Query(0, ge=0, le=MAX_OFFSET)):
     return citations.get_citation_history(_db(request), normalized_sha1, domain, page_id, limit, offset)
 
 
 @router.get("/citations/{normalized_sha1}/pages", response_model=models.CitationPagesResponse, tags=["citations"])
 def citation_pages(request: Request, normalized_sha1: str = Path(..., min_length=40, max_length=40),
-                   limit: int = Query(100, ge=0, le=1000), offset: int = Query(0, ge=0)):
+                   limit: int = Query(100, ge=0, le=1000), offset: int = Query(0, ge=0, le=MAX_OFFSET)):
     return citations.get_citation_pages(_db(request), normalized_sha1, limit, offset)
 
 
@@ -132,7 +132,7 @@ def template_report(request: Request, domain: str = Query(..., examples=["en.wik
                     template: str = Query(..., description="template name, e.g. Cite journal (normalized like the "
                                                              "extractor: underscores → spaces, first letter capitalized)"),
                     parameter_key: str = Query(...), parameter_value: str = Query(...),
-                    limit: int = Query(100, ge=1, le=1000), offset: int = Query(0, ge=0)):
+                    limit: int = Query(100, ge=1, le=1000), offset: int = Query(0, ge=0, le=MAX_OFFSET)):
     return lookup.get_template_report(_db(request), domain, template, parameter_key, parameter_value, limit, offset)
 
 

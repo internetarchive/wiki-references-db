@@ -14,6 +14,8 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from psycopg2.errors import QueryCanceled
+from sqlalchemy.exc import OperationalError
 
 from .db import Database
 from .queries import BadRequest, NotFound, Unavailable
@@ -64,6 +66,15 @@ def create_app(settings: Settings | None = None, *, title_resolver=resolve_title
     @app.exception_handler(Unavailable)
     async def _unavailable(_: Request, exc: Unavailable):
         return JSONResponse(status_code=503, content={"error": str(exc), "code": 503})
+
+    @app.exception_handler(OperationalError)
+    async def _timed_out(_: Request, exc: OperationalError):
+        # statement_timeout (Settings.statement_timeout) cancelled the query; anything else is a 500
+        if isinstance(exc.orig, QueryCanceled):
+            return JSONResponse(status_code=503, content={
+                "error": "The query took too long and was stopped; try a narrower request.", "code": 503})
+        log.exception("database error", exc_info=exc)
+        return JSONResponse(status_code=500, content={"error": "Internal Server Error", "code": 500})
 
     @app.get("/healthz", tags=["meta"])
     def healthz():
