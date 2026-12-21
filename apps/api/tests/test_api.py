@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 
 import pytest
+from sqlalchemy import text
 from fastapi.testclient import TestClient
 
 from wcd_api.main import create_app
@@ -429,6 +430,13 @@ def test_frontend_is_served(synthetic):
             r = c.get(path)
             assert r.status_code == 200 and "/static/reports.js" in r.text, path
         assert c.get("/static/reports.js").status_code == 200
+
+
+def test_postgres_connections_do_not_jit(client):
+    """The visibility predicates push short queries past jit_above_cost; compiling them
+    cost more than running them (plan §42)."""
+    with client.app.state.db.connect() as con:
+        assert con.execute(text("SHOW jit")).scalar() == "off"
 
 
 def test_request_duckdb_connections_are_limited(client):

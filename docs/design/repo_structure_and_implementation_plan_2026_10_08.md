@@ -1320,3 +1320,22 @@ Restored by hand:
 - **Deletions outside `sync`'s window**: between the dump and the first `sync`, or in a recorded gap (`gaps.jsonl`).
 - **Removing the data itself.** Bundles and Parquet still hold the text. Anyone given the files, rather than the API, sees it.
 - A domain that has never run `wcd tombstones` serves everything, as before. The step must be run once for each served domain after deploying (`wcd init-db` first).
+
+## 42. Deploying §§40–41 on enwiki; two latency regressions (2026-12-21)
+
+**Deployed.** `c7f191f` on the serving host: `wcd init-db --table page_tombstones revision_tombstones citation_instance_tombstones` on the primary (the replica had them seconds later), then `wcd tombstones --domain en.wikipedia.org` (486 s: 13,935 delete/suppress events → 9,688 deleted pages, 10,731 hidden revisions of which 10,680 are tracked, 1,941 citation instances only in hidden revisions), then the API restart. A deleted page (38215) and a domain that is not a host name are 404; the confined DuckDB reads through the `data/serving/parquet` symlink (it is allowed by its real path, and a path through the link is accepted).
+
+**What was slower.** Every endpoint was timed on page 736 before and after the restart. Most matched; two did not.
+
+- `top-sources`: 0.05 s → 0.6 s. The query ran in 70 ms; Postgres spent 430 ms compiling it. `page_source_visible`'s `EXISTS` subplan carries a pessimistic cost (558,749 for a 1,583-row page), which is past `jit_above_cost`. API connections now set `jit = off` (`Database`, `connect_args`): its queries are index probes, which JIT never pays for. `test_postgres_connections_do_not_jit`.
+- `/pages/random/summary` and every page header: median 0.18 s, p90 1.2 s, up to 1.8 s, varying with the page drawn. `page_header`'s revision aggregate with `revision_visible` reads each revision's heap row (`idx_revisions_page_revid`) where the unfiltered one is an index-only scan of `idx_revisions_page_ts`; on a cold page that is hundreds of random reads. The filter is now added only when the page has a row in `revision_tombstones` (an index probe). The answers are unchanged; `test_api_tombstones.py` covers both paths.
+
+After both, on the replica: `top-sources` 0.03 s; random summary median 0.004 s, p90 0.04 s.
+
+**Verification.** API and schema tests: 171 passed. The new test fails without the change.
+
+**Decisions taken without asking.** JIT is turned off for the API's connections only, not for the role or the database, so pipeline queries keep it.
+
+**Open.**
+- `/pages/{d}/{p}/sources` on page 736: 1.7 s before §41 and 2.0 s after, not looked into.
+- With `WCD_RUN_ID` set in `.env`, `test_top_sources_and_source_endpoints` fails (its source ids get the run prefix); run the suite with `WCD_RUN_ID=` on a host that has one.

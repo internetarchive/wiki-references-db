@@ -344,7 +344,7 @@ them (`log_events`), and `wcd tombstones --domain D` derives which pages are del
 revisions have hidden text, and which citation instances are only in hidden revisions. The
 API leaves those out of every answer (`wcd_api/queries/visibility.py`). `wcd refresh` runs it
 last, before `--publish`. It needs `log_events` and the domain's `citation_history/`, takes
-seconds, and can be run at any time, also on a database that predates it (`wcd init-db`
+seconds on the ci fixture and 8 minutes on enwiki (13,935 events, 2026-12-21), and can be run at any time, also on a database that predates it (`wcd init-db`
 first: it creates the three tables; the API needs them to exist).
 
 Rules of thumb:

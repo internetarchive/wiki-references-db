@@ -76,9 +76,15 @@ def page_header(con: Connection, domain: str, domain_id: int, page_id: int) -> P
     meta = con.execute(text(
         "SELECT page_title, page_namespace FROM page_metadata WHERE domain_id = :d AND page_id = :p"),
         {"d": domain_id, "p": page_id}).first()
+    # Only a page with a hidden revision pays for the filter: without it the aggregate is an
+    # index-only scan of idx_revisions_page_ts, with it every revision's heap row is read.
+    hidden = con.execute(text(
+        "SELECT EXISTS (SELECT 1 FROM revision_tombstones WHERE domain_id = :d AND page_id = :p)"),
+        {"d": domain_id, "p": page_id}).scalar()
     agg = con.execute(text(
         "SELECT count(*), min(revision_timestamp), max(revision_timestamp) FROM revisions "
-        f"WHERE domain_id = :d AND page_id = :p AND {revision_visible('revisions')}"), {"d": domain_id, "p": page_id}).first()
+        "WHERE domain_id = :d AND page_id = :p" + (f" AND {revision_visible('revisions')}" if hidden else "")),
+        {"d": domain_id, "p": page_id}).first()
     if meta is None and (agg is None or agg[0] == 0):
         raise NotFound(f"Page {page_id} on {domain} not found")
     return PageHeader(
