@@ -45,6 +45,9 @@ class Settings:
     #: for batch jobs): memory per connection, and threads
     duckdb_memory_limit: str = "1GB"
     duckdb_threads: int = 2
+    #: Postgres statement_timeout for the API's queries, in seconds (API_STATEMENT_TIMEOUT_SECONDS;
+    #: 0 = none). A query that runs longer is cancelled and the request answers 503.
+    statement_timeout: int = 30
     #: seconds an "up to date" freshness answer is reused (an "edited since" one is kept until
     #: the next data refresh); API_FRESHNESS_TTL_SECONDS
     freshness_ttl: int = 3600
@@ -67,5 +70,6 @@ class Settings:
             base_run_id=os.getenv("API_BASE_RUN_ID") or None,
             duckdb_memory_limit=os.getenv("API_DUCKDB_MEMORY_LIMIT", "1GB"),
             duckdb_threads=int(os.getenv("API_DUCKDB_THREADS", "2")),
+            statement_timeout=int(os.getenv("API_STATEMENT_TIMEOUT_SECONDS", "30")),
             freshness_ttl=int(os.getenv("API_FRESHNESS_TTL_SECONDS", "3600")),
         )

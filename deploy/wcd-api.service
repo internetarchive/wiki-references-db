@@ -3,28 +3,31 @@
 #
 #   sudo cp deploy/wcd-api.service /etc/systemd/system/
 #   sudo systemctl daemon-reload && sudo systemctl enable --now wcd-api
-#   curl -s 10.0.2.28:8000/healthz
+#   curl -s 10.0.2.29:8000/healthz
 #
-# Paths assume the serving checkout at /home/jh/wcd-serve with its venv (uv sync --frozen
-# --all-packages) and serve.env (deploy/serve.env.example). --host is the address the reverse
-# proxy reaches: this VM's private 10.0.2.28, where the Caddy on the old site's host connects
-# (port 8000; the host has no firewall, so that subnet can reach it).
+# Paths are the serving host's: the checkout at /app/wcd and its venv outside the repo
+# (UV_PROJECT_ENVIRONMENT=/home/jh/venv-wcd). The repository's .env is read first, then
+# data/serving/api.env, which scripts/serving/replica.sh writes on every publish
+# (DATABASE_URL: the replica, or the primary while the replica catches up; PARQUET_DIR).
+# --host is the private address the reverse proxy reaches.
+#
+# The API connects as the read-only role wcd_api by peer authentication
+# (deploy/create_api_role.sql); DATABASE_URL names no user, so PGUSER chooses the role.
 [Unit]
-Description=Wikipedia Citations Database API (wcd-api)
+Description=Wikipedia Citations Database API (/api/v2, /api/v1 aliases, dashboard)
 After=network-online.target postgresql.service
 Wants=network-online.target
 
 [Service]
-Type=simple
 User=jh
-WorkingDirectory=/home/jh/wcd-serve
-EnvironmentFile=/home/jh/wcd-serve/serve.env
-ExecStart=/home/jh/wcd-serve/.venv/bin/wcd-api --host 10.0.2.28 --port 8000 --workers 4
+Group=jh
+WorkingDirectory=/app/wcd
+EnvironmentFile=/app/wcd/.env
+EnvironmentFile=-/app/wcd/data/serving/api.env
+Environment=PGUSER=wcd_api
+ExecStart=/home/jh/venv-wcd/bin/wcd-api --host 10.0.2.29 --port 8000 --workers 8
 Restart=always
 RestartSec=5
-# the build host also runs Postgres (16 GB shared_buffers) and pipeline jobs
-MemoryMax=16G
-TimeoutStopSec=30
 
 [Install]
 WantedBy=multi-user.target

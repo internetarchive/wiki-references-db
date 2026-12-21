@@ -351,6 +351,10 @@ class CitationDetailResponse(BaseModel):
     templates: list[TemplateUse]
     parts: list[GlobalPart]
     history: list[HistoryEntry]
+    truncated: bool = Field(False, description="instances (and appears_on_articles, and the parts' resolutions) "
+                            "list only the first 1000 instances; /citations/{sha}/pages pages through every page")
+    history_omitted: bool = Field(False, description="history is empty because the citation is on more than 25 pages; "
+                                  "/citations/{sha}/history?domain=&page_id= gives one page's")
 
 
 class CitationHistoryResponse(BaseModel):

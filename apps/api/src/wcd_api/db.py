@@ -29,10 +29,11 @@ class Database:
         self.settings = settings
         # JIT off: every API query is a short index probe, but the visibility predicates'
         # subplans (queries.visibility) raise plan costs past jit_above_cost, and compiling
-        # then took ~0.4 s of a 40 ms query (plan §42).
+        # then took ~0.4 s of a 40 ms query (plan §42). statement_timeout: one request must not
+        # hold a worker for minutes (plan §43); main.py answers 503 for a cancelled query.
         self.engine: Engine = create_engine(settings.database_url, pool_size=settings.pool_size,
                                             pool_pre_ping=True, hide_parameters=True,
-                                            connect_args={"options": "-c jit=off"})
+                                            connect_args={"options": f"-c jit=off -c statement_timeout={int(settings.statement_timeout) * 1000}"})
         self.parquet_dir = settings.parquet_dir
 
     @contextmanager
