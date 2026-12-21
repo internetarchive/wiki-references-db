@@ -1366,3 +1366,29 @@ Found while checking the API for per-request limits. One request for the detail 
 - Rate limits: none in the application; they belong in the reverse proxy, which is not on this host.
 - DuckDB has no query timeout. The routes that read Parquet are bounded by the bucket partition they bind and, for history, by the 25-page limit.
 - A deeper `offset` still scans the rows before it, up to the timeout.
+
+## 44. Extraction that one revision cannot stall (2026-12-21)
+
+**What.** Two regexes in the extractor took time out of proportion to their input, on text any editor can save. The level-2 heading regex `(?m)^==(?!=)\s*(.*?)\s*==(?!=)\s*$` is cubic on a heading line with long runs of spaces: 2,000 spaces took 5.6 s, and 10,000 would take about 12 minutes. The comment stripper `<!--.*?-->` is quadratic on unclosed comments: 20,000 took 9.6 s. `extract` had no limit per revision, so one such revision held its shard, and so the refresh, for as long as it took.
+
+- **Extractor** (submodule, `1a98cd7`): `_level2_headings` gives exactly the heading regex's matches in linear time. That includes its odd cases, because `\s` also matches newlines: a match spanning two lines, or taking in the blank lines after it. A C-speed search finds candidate lines, and an exact scan runs over each one's window. `_strip_comments` does the same for the comment regex. Also in that commit:
+  - a `.env` found by the extractor's search (which goes up from the working directory) gives only `CONTACT_EMAIL` and `SECONDARY_USER_AGENT`, not every key in it;
+  - requests to a wiki have a (10 s, 60 s) timeout;
+  - the domain must be a host name before it goes into the URL.
+- **`wcd extract`**: parsing a revision (`extract_flags`, `extract_all`) runs under `--revision-timeout` (`EXTRACT_REVISION_TIMEOUT`, 60 s), a `SIGALRM` timer. Each bundle is its own process, so the timer is always on the main thread. A revision that times out or raises is skipped. It gets no rows, and is listed with its page, size and error in `<stem>.skipped.jsonl` in the shard's staging directory, and in the log. More than `--max-skipped` (`EXTRACT_MAX_SKIPPED`, 10) in a shard fails it, through the existing failed-shard path.
+
+**Verification.**
+- Both scans against the regexes they replace: 1.11 million random strings over the characters that matter (`=`, spaces, tabs, `\r`, `\n`, `\xa0`, `<!--`, `-->`), the 17,432 revisions of the ci fixture (150,472 headings), and the ci goldens: no difference.
+- Cost on the fixture: headings 4.3 s instead of 2.7 s over 400 MB, about 1.6% of `extract_all`. On crafted input, 1M spaces in a heading take 0.45 s and 1M unclosed comments 1.5 s.
+- Tests: the extractor's own (27 passed; the new ones fail before the change) and `test_extract_revision_limits.py`. A revision that raises and one that loops in Python are skipped and recorded; past `--max-skipped` the bundle fails; a clean re-run removes the record.
+- Full suite with the Postgres tier, the ci fixture goldens included: 564 passed, 2 skipped.
+
+**Decisions taken without asking.**
+- A skipped revision is recorded, not a gate failure, up to 10 per shard. One vandal edit no longer stops a refresh; a parse bug that hits many revisions still does.
+- The timer covers parsing only. The rest of the loop (normalizing and hashing each reference) records its work in the page cache as it goes, and undoing that for a half-processed revision is a larger change.
+- A pure scanner rather than the regex on short windows: about 1.1 s more per 400 MB of fixture, for a strictly linear worst case.
+- The extractor's `.env` search up the directory tree stays: its tests treat it as intended. What it reads from the file is what changed.
+
+**Open.**
+- A C call in progress (a regex mid-match, `mwparserfromhell`'s tokenizer) is not interrupted by the timer. No other super-linear pattern is known; the extractor's remaining regexes have not all been audited.
+- Nothing checks the skipped files after a build beyond the log and the per-shard limit. `grep -h . $STAGING/*/*.skipped.jsonl` lists them.
