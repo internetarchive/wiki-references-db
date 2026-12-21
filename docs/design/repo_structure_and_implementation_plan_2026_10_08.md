@@ -1286,3 +1286,37 @@ Restored by hand:
 **Open.**
 - Whether production `domains` already holds values that are not host names (`SELECT value FROM domains WHERE value !~ '^[a-z0-9.-]+(:[0-9]+)?$'`).
 - A confined DuckDB connection cannot spill to a temporary directory. A request reads one bucket partition under the 1 GB limit, so none should need to.
+
+## 41. Tombstones: deletions and hidden revisions are applied when serving (2026-12-21)
+
+**What.** §31 left this open: "Nothing derives tombstones from `log_events` yet". A page deleted on the wiki, or a revision whose text was hidden, stayed in every answer of the API.
+
+- **Three tables** (`wcd_schema.postgres`): `page_tombstones`, `revision_tombstones`, `citation_instance_tombstones`. They are keyed by page id, revision id and the deterministic instance id, so a rebuild of Stages 3–8 does not invalidate them.
+- **`wcd tombstones --domain D`** (`wcd_pipeline.tombstones`) replays the domain's `delete` and `suppress` log events, oldest first, and replaces the domain's rows in the three tables in one transaction.
+  - `delete/delete` deletes a page. An event with no page id is matched by namespace and title to `page_metadata`, among the pages with a revision at or before the event, so a page created later under the same title is not hidden.
+  - `delete/restore` lifts it.
+  - `delete/revision` (and `suppress/revision`) sets or lifts a revision's tombstone from the event's new visibility (`new.content`, else bit 1 of `new.bitmask`, else hidden).
+  - A citation instance of a page that is not deleted gets a tombstone when every `citation_history` row it has on that page is at a hidden revision.
+- **`wcd refresh`** runs it as its last step, before `--publish`.
+- **The API** filters on the tables in every query (`queries/visibility.py`): deleted pages, hidden revisions, citations with no served instance, and sources with no served citation are 404 or left out. `Database.bind` leaves the hidden revisions' rows out of every Parquet view it binds (`bind_bucket_views(…, filters=)`).
+
+**Verification.**
+- Postgres tier: 546 passed, 2 skipped. The ci goldens are unchanged except for the three new, empty tables (`pg.*_tombstones.parquet`) and the timings in `summary.json`: the shard is built from a dump, which has no log events.
+- `test_tombstones.py` (no database): deletion by id and by title, restoration, a second deletion, revision visibility in its three forms, hidden revisions outlasting a deletion and restoration, and the events that change nothing.
+- `test_api_tombstones.py`: on the synthetic build, hiding revision 1002 of page 101 removes it from revisions, timeline, intervals, forms and histories, and makes the bare-URL citation that was only in it, its source and its URL a 404, with page 202 unchanged. Deleting page 202 by title makes its routes, its two citations and the source only it cited a 404, and takes it out of the shared source's pages. In both, lifting the event returns every answer compared to what it was before.
+- Not run on enwiki. The predicates are index probes into tables that are empty or small, but the plans of the changed queries have not been looked at on the full database.
+
+**Decisions taken without asking.**
+- Nothing is removed from the bundles, the Parquet tier or the other tables. The tombstones are applied when serving, so a restoration needs no rebuild.
+- A restoration lifts the page's tombstone whole. The wiki can restore only some revisions; the event gives a count, not which.
+- Redirects deleted to make way for a move (`delete_redir`) are ignored: matched by title, they would name the page moved in.
+- An unreadable visibility change counts as hidden.
+- 404, not 410, and worded as for something never collected.
+- Stored aggregates (`n_pages`, `n_total_citations`, `page_summary_cache` counts, `template_value_counts`) still count what is hidden.
+
+**Open.**
+- **Whether recent changes give a deletion its page id.** The matching by title is there because they are thought not to; I could not check against a wiki from here (the API refused the requests as too many). If they do, the id is used and the title is not.
+- **Suppressions.** `sync` polls without logging in, and the wiki does not publish suppression events to such a client. Those are not in `log_events` and are not applied. The alternative is a pass that asks the wiki which tracked revisions it still shows.
+- **Deletions outside `sync`'s window**: between the dump and the first `sync`, or in a recorded gap (`gaps.jsonl`).
+- **Removing the data itself.** Bundles and Parquet still hold the text. Anyone given the files, rather than the API, sees it.
+- A domain that has never run `wcd tombstones` serves everything, as before. The step must be run once for each served domain after deploying (`wcd init-db` first).

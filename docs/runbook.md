@@ -336,6 +336,16 @@ runbook's `max_wal_size` or more, and watch `pg_stat_bgwriter.checkpoints_req`.
 | `match` | `matching_intermediate/*` (6d: `global_source_map/`, `global_sources_stage/` as several `data-NNNN.parquet`, and its saved unions in `_global_unions/`) | bucket directories with a `_SUCCESS` marker are skipped unless `--force`; `--buckets 3,17` selects; 6d always reruns, from the saved unions with `--reuse-unions` (only when 6a–6c are unchanged) | bucket (6a–6c), domain (6d) |
 | `materialize` | `global_sources`, `citation_source_resolution`, resolved `citation_instances_denorm/`, `page_source_summary`, counts, scores, `global_source_scores/`, `page_summary_cache` | the domain, step by step; 7d keeps each bucket's summary rows in `$PARQUET_DIR/_scratch/7d/` (a bucket with its file is skipped; the load into Postgres reruns whole; the scratch is removed when 7d is done), 7h checkpoints per bucket under `$PARQUET_DIR/_checkpoints/`; 7c re-exports any page whose denorm rows differ in number from Postgres, then rewrites each bucket with the resolution columns (journaled, as `--pages-from` replacements are); 7d ends by deleting the global sources no resolution or summary row refers to any more; `--steps a,b` selects; `--force` ignores both | domain |
 | `revision-stats` | `page_revision_stats/` | bucket directories | bucket |
+| `tombstones` | `page_tombstones`, `revision_tombstones`, `citation_instance_tombstones` | the domain's rows in all three, in one transaction, from every `log_events` row of the domain | domain |
+
+`tombstones` is how a deletion on the wiki takes effect. Bundles, the Parquet tier and the
+other tables are never rewritten: `sync` records the wiki's log events, `stage0-load` loads
+them (`log_events`), and `wcd tombstones --domain D` derives which pages are deleted, which
+revisions have hidden text, and which citation instances are only in hidden revisions. The
+API leaves those out of every answer (`wcd_api/queries/visibility.py`). `wcd refresh` runs it
+last, before `--publish`. It needs `log_events` and the domain's `citation_history/`, takes
+seconds, and can be run at any time, also on a database that predates it (`wcd init-db`
+first: it creates the three tables; the API needs them to exist).
 
 Rules of thumb:
 
