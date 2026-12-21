@@ -28,7 +28,7 @@ repository root with `.env` filled in (`example.env`).
 | `WCD_RUN_ID` | Stage 6d | this build run's id (`[a-z0-9][a-z0-9_-]{0,39}`, e.g. `enwiki-20261101`); global source ids are written `<run id>.<hash>`. Unset: bare hashes, as the 2026-11 enwiki build. Set it for every new build so its ids cannot be confused with an earlier build's |
 | `REFRESH_*` | `scripts/refresh/run_weekly.sh` | the `wcd refresh` arguments: domain, sync directories, work directory, settings file, `--jobs`, hooks |
 | `SERVING_DIR`, `PRIMARY_URL`, `REPLICA_URL`, `SERVING_MIN_FREE_GB`, `API_SERVICE`, `API_HOST`, `API_PORT` | `scripts/serving/replica.sh` | serving snapshots and `api.env`; the primary and the replica; the free space below which a paused replica resumes; the systemd unit restarted to switch, and where it answers `/healthz` |
-| `API_*`, `WIKIPEDIA_API_*` | the API | CORS, default domain, pool size, User-Agent for title lookups; `API_LEGACY_TEMPLATE_IDS` (v1 template id table), `API_BASE_RUN_ID` (the run bare global source ids belong to), `API_DUCKDB_MEMORY_LIMIT` / `API_DUCKDB_THREADS` (per request: 1GB, 2); `API_FRESHNESS_TTL_SECONDS` (how long an "up to date" freshness answer is reused: 3600) |
+| `API_*`, `WIKIPEDIA_API_*` | the API | CORS, default domain, pool size, User-Agent for title lookups; `API_LEGACY_TEMPLATE_IDS` (v1 template id table), `API_BASE_RUN_ID` (the run bare global source ids belong to), `API_DUCKDB_MEMORY_LIMIT` / `API_DUCKDB_THREADS` (per request: 1GB, 2); `API_STATEMENT_TIMEOUT_SECONDS` (Postgres, per query: 30; a cancelled query is a 503); `API_FRESHNESS_TTL_SECONDS` (how long an "up to date" freshness answer is reused: 3600) |
 
 Postgres 16 and Python ≥ 3.10 with `uv sync`; Rust ≥ 1.85 only to build
 RevisionChest (`cargo build --release` in `rust/revisionchest`; CI also
@@ -595,6 +595,15 @@ The service reads Postgres through a small pool and the Parquet tier one
 bucket partition per request; it needs read access to `$PARQUET_DIR` and no
 DuckDB extension. `/healthz` is the liveness check; `/openapi.json` the
 contract.
+
+**A read-only role.** The service connects as `wcd_api`, which can only `SELECT`
+(`deploy/create_api_role.sql`, which also gives the pg_hba/pg_ident lines for peer
+authentication; `deploy/wcd-api.service` sets `PGUSER=wcd_api`). The pipeline keeps its
+own role; tables it creates later are granted to `wcd_api` by default privileges. Each
+query has a `statement_timeout` (`API_STATEMENT_TIMEOUT_SECONDS`, 30 s), and a cancelled
+query answers 503. A citation's detail lists its first 1,000 instances and leaves out the
+history of a citation on more than 25 pages; paged routes take `offset` up to 100,000.
+These limits are per request; rate limits belong in the reverse proxy.
 
 **Before serving a new build.** Run `ANALYZE` on the serving tables: bulk loads leave
 most of them without planner statistics (on the 2026-11 enwiki build `normalized_citations`,
