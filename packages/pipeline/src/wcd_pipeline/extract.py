@@ -20,8 +20,12 @@ from __future__ import annotations
 
 import argparse
 import io
+import json
 import os
+import signal
+import threading
 import time
+from contextlib import contextmanager
 from typing import Any, Dict, List
 from urllib.parse import urlparse
 
@@ -41,6 +45,32 @@ from .config import load_dotenv  # noqa: F401  (loads .env on import)
 
 def log(msg: str) -> None:
     print(f"{time.strftime('%Y-%m-%d %H:%M:%S')} [extract] {msg}", flush=True)
+
+
+class RevisionTimeout(Exception):
+    """A revision's wikitext took longer to parse than ``--revision-timeout``."""
+
+
+@contextmanager
+def _time_limit(seconds: float):
+    """Raise RevisionTimeout in the block after ``seconds`` (0: no limit). A SIGALRM timer:
+    it interrupts Python code, which is where the extractor spends its time, but not a C
+    call in progress (a regex mid-match), and works on the main thread only; elsewhere the
+    block runs unlimited."""
+    if not seconds or threading.current_thread() is not threading.main_thread() or not hasattr(signal, "setitimer"):
+        yield
+        return
+
+    def _expired(signum, frame):
+        raise RevisionTimeout(f"parsing took over {seconds:g} s")
+
+    previous = signal.signal(signal.SIGALRM, _expired)
+    signal.setitimer(signal.ITIMER_REAL, seconds)
+    try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
 
 
 # ---------------------------------------------------------------------------
@@ -285,13 +315,16 @@ class PageRefCache:
 
 
 def process_revisions(revisions, staging, outputs: TierOutputs, domain: str, source_stem: str = 'unknown',
-                      cache: PageRefCache | None = None):
+                      cache: PageRefCache | None = None, revision_timeout: float = 0, skipped: list | None = None):
     """Derive rows from a batch of revisions: staging rows go to ``staging``,
     per-revision rows to ``outputs``. A staging row that its page already
     produced is not written again (``PageRefCache.first``); everything else is
     left to ``wcd dedup``.
     ``cache`` carries per-page memoized work across batches (a batch can end
-    mid-page); without one, each call starts fresh."""
+    mid-page); without one, each call starts fresh.
+    Parsing a revision's wikitext (``extract_flags``, ``extract_all``) runs under
+    ``revision_timeout``. When it times out or raises and ``skipped`` is a list, the
+    revision is appended to it and gets no rows; without a list the error propagates."""
     if cache is None:
         cache = PageRefCache()
     citation_instances, normalized_citations = [], []
@@ -308,10 +341,18 @@ def process_revisions(revisions, staging, outputs: TierOutputs, domain: str, sou
         text = data["revision_text"]
         cache.start_page(page_id)
 
-        flags = extract_flags(text)
+        try:
+            with _time_limit(revision_timeout):
+                flags = extract_flags(text)
+                extracted = extract_all(text, domain=domain, template_cache=cache.templates)
+        except Exception as exc:  # RevisionTimeout included
+            if skipped is None:
+                raise
+            error = f"{type(exc).__name__}: {exc}"[:500]
+            skipped.append({"page_id": page_id, "revision_id": revision_id, "bytes": len(text), "error": error})
+            log(f"{source_stem}: skipped revision {revision_id} of page {page_id} ({len(text):,} bytes): {error}")
+            continue
         signal_rows.append({"revision_id": revision_id, "page_id": page_id, **flags})
-
-        extracted = extract_all(text, domain=domain, template_cache=cache.templates)
 
         for reuse in extracted["reuses"]:
             reuse_rows.append({
@@ -458,6 +499,13 @@ def parse_args(argv=None):
                     help='Also flush a batch once its revision texts exceed this many bytes (default: BATCH_BYTES or 32 MiB); '
                          'keeps memory flat on pages with very long revisions')
     ap.add_argument('--worker-id', default='00', help='Worker ID for parallel runs (default: 00)')
+    ap.add_argument('--revision-timeout', type=float, default=float(os.environ.get('EXTRACT_REVISION_TIMEOUT', 60)),
+                    help='Seconds one revision\'s wikitext may take to parse before it is skipped '
+                         '(default: EXTRACT_REVISION_TIMEOUT or 60; 0 = no limit)')
+    ap.add_argument('--max-skipped', type=int, default=int(os.environ.get('EXTRACT_MAX_SKIPPED', 10)),
+                    help='Fail the bundle when more revisions than this are skipped (timed out or raised while '
+                         'parsing); the skipped ones are listed in <staging-dir>/<stem>.skipped.jsonl '
+                         '(default: EXTRACT_MAX_SKIPPED or 10)')
     args = ap.parse_args(argv)
     if not args.parquet_dir:
         ap.error('--parquet-dir (or PARQUET_DIR) is required')
@@ -470,6 +518,8 @@ def main(argv=None):
     staging = ParquetStagingWriter(args.staging_dir, worker_id=args.worker_id)
     outputs = TierOutputs(args.staging_dir, args.parquet_dir, args.domain, stem)
     cache = PageRefCache()
+    skipped: list[dict] = []
+    limits = dict(revision_timeout=args.revision_timeout, skipped=skipped)
 
     n_rev = 0
     batch, batch_bytes = [], 0
@@ -477,17 +527,30 @@ def main(argv=None):
         batch.append(revision)
         batch_bytes += len(revision['revision_text'])
         if len(batch) >= args.batch_size or batch_bytes >= args.batch_bytes:
-            process_revisions(batch, staging, outputs, domain=args.domain, source_stem=stem, cache=cache)
+            process_revisions(batch, staging, outputs, domain=args.domain, source_stem=stem, cache=cache, **limits)
             n_rev += len(batch)
             batch, batch_bytes = [], 0
             _release_memory()
     if batch:
-        process_revisions(batch, staging, outputs, domain=args.domain, source_stem=stem, cache=cache)
+        process_revisions(batch, staging, outputs, domain=args.domain, source_stem=stem, cache=cache, **limits)
         n_rev += len(batch)
 
     staging.close()
     counts = outputs.finish()
-    log(f"{stem}: {n_rev} revisions; tier rows {counts}")
+    # the bundle's skipped revisions, replaced on every run (a re-run that skips none removes it)
+    skipped_path = os.path.join(args.staging_dir, f"{stem}.skipped.jsonl")
+    if skipped:
+        with open(skipped_path + ".tmp", "w", encoding="utf-8") as fh:
+            for row in skipped:
+                fh.write(json.dumps(row) + "\n")
+        os.replace(skipped_path + ".tmp", skipped_path)
+    elif os.path.exists(skipped_path):
+        os.remove(skipped_path)
+    log(f"{stem}: {n_rev} revisions, {len(skipped)} skipped; tier rows {counts}")
+    if len(skipped) > args.max_skipped:
+        log(f"{stem}: FAILED: {len(skipped)} revisions skipped, more than --max-skipped {args.max_skipped} "
+            f"(listed in {skipped_path}); a systematic parse failure, not one bad revision")
+        return 1
     return 0
 
 
