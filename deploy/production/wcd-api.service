@@ -50,7 +50,8 @@ CapabilityBoundingSet=
 AmbientCapabilities=
 SystemCallArchitectures=native
 SystemCallFilter=@system-service
-SystemCallFilter=~@privileged @resources
+# not ~@resources: the API is killed with SIGSYS at start-up without that group
+SystemCallFilter=~@privileged
 # the Postgres socket, the listening port, and HTTPS to the wikis (title and freshness lookups)
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 # belt and braces over the file modes: what this service must never read
