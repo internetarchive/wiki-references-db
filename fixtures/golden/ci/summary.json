@@ -74,6 +74,17 @@
       ],
       "stored": "full"
     },
+    "pg.contributor_tombstones": {
+      "rows": 0,
+      "columns": [
+        "domain_id",
+        "revision_id",
+        "page_id",
+        "since",
+        "rcid"
+      ],
+      "stored": "full"
+    },
     "pg.documents": {
       "rows": 0,
       "columns": [
@@ -660,26 +671,26 @@
     }
   },
   "timings_seconds": {
-    "init-db --no-indexes": 0.09,
-    "stage0-load": 0.74,
-    "gate 0": 0.04,
-    "extract-all": 44.33,
-    "dedup": 0.15,
-    "load": 4.4,
-    "gate 3": 0.24,
-    "init-db --add-indexes": 0.09,
-    "parts": 2.31,
-    "gate 4": 0.03,
-    "denorm-export": 0.55,
-    "ref-name-links": 1.77,
-    "gate 5": 0.45,
-    "match": 7.25,
-    "gate 6": 0.11,
-    "materialize": 4.33,
-    "gate 7": 0.08,
-    "revision-stats": 0.89,
-    "gate 8": 0.02,
-    "tombstones": 0.01
+    "init-db --no-indexes": 0.08,
+    "stage0-load": 1.21,
+    "gate 0": 0.06,
+    "extract-all": 69.2,
+    "dedup": 0.19,
+    "load": 6.47,
+    "gate 3": 0.37,
+    "init-db --add-indexes": 0.13,
+    "parts": 3.47,
+    "gate 4": 0.05,
+    "denorm-export": 0.66,
+    "ref-name-links": 2.51,
+    "gate 5": 0.58,
+    "match": 9.29,
+    "gate 6": 0.2,
+    "materialize": 5.85,
+    "gate 7": 0.15,
+    "revision-stats": 1.24,
+    "gate 8": 0.04,
+    "tombstones": 0.02
   },
-  "recorded": "2026-12-21T20:30:07+00:00"
+  "recorded": "2026-12-22T03:01:36+00:00"
 }

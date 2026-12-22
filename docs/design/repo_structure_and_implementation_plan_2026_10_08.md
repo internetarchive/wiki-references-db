@@ -1486,3 +1486,23 @@ Found while checking the API for per-request limits. One request for the detail 
 - No depth limit inside the normalizer. It would change the normalized text, and so the hashes, of the references it cut off. That goes with SCA-753, the nested-template bug fix and hash versioning for the next full rebuild.
 
 **Open.** SCA-753.
+
+## 49. Contributor tombstones (2026-12-22)
+
+**What.** The security review suggested dropping the contributor's user id from the bundles, because it links a revision to an account even after the wiki hides who made it. That change (RevisionChest #26) was closed unmerged. RevisionChest records immutable revision data, the user id among it, and WCD or other users of the bundles may need it later. Usernames are still not requested (RevisionChest #25): a username can change, and the header never stored one.
+
+A hidden contributor is now handled as hidden text is: retained and restricted.
+- **`contributor_tombstones`** (`wcd_schema.postgres`): revisions whose contributor the wiki has hidden. Its own table, not a flag on `revision_tombstones`, because the API hides every revision in that table, and a hidden contributor leaves the text public.
+- **`wcd tombstones`** fills it from the same `delete/revision` and `suppress/revision` events (`replay_contributors`): the event's `new.user`, else bit 4 of the bitmask (DELETED_USER), else hidden. The user bit is independent of the text bit, and a page's deletion or restoration doesn't change it.
+- **The rule:** nothing may serve or share a user id for a revision in the table. Nothing in WCD serves user ids today, so no query filters on it yet. The rule is written where a future route would look (`queries/visibility.py`, the data model, `docs/deployment.md` §3).
+- A revision whose contributor was already hidden when `sync` fetched it is recorded with user id 0: the API gives no id for it.
+
+**Verification.**
+- `test_tombstones.py`: user-only, text-only and combined events, bitmask alone, unreadable visibility, suppression, log-entry events, and a page deletion and restoration. The text tombstones are unchanged by the user bit.
+- The ci golden gains `pg.contributor_tombstones` (no rows: the fixture is built from a dump, which has no log events). `summary.json` otherwise differs only in timings.
+
+**Deploying.** Nothing by hand. A refresh's first step is `init-db`, which creates only missing tables, so the next refresh creates the table as `wcd_pipeline` (the API role gets SELECT by default privileges), and its `tombstones` step fills it.
+
+**Open.**
+- The bundles that already exist hold user ids for revisions collected before this. The table covers them once their events are in `log_events`.
+- Suppressions the wiki doesn't publish to anonymous clients are not in `log_events`, for contributors as for text (`docs/deployment.md` §3).

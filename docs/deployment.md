@@ -51,6 +51,11 @@ existing host up to it.
   derives what is deleted from the wiki's log events, and the API leaves those out of every
   answer (plan §41). Undeletion lifts the tombstone, and the data is served again without a
   rebuild. Keeping deleted revisions also makes the archive resilient to censorship.
+- **Contributors likewise.** The bundles keep each revision's contributor user id, as part of
+  the immutable revision data RevisionChest records; usernames are not collected. When the
+  wiki hides a revision's contributor, `wcd tombstones` records it in
+  `contributor_tombstones`. Nothing may serve or share a user id for those revisions: any
+  future use of user ids (in WCD or another consumer of the bundles) filters on that table.
 - **Access is the boundary.** Because the hidden text is retained, the files must stay
   where only the pipeline can read them. The public sees only what the API serves.
 - **Suppressions** (oversight) are in a log that anonymous clients can't read, so they
