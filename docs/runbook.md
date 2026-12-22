@@ -286,7 +286,7 @@ page boundaries first. A worker that crashes or is killed leaves
 exits non-zero, and the next run clears and redoes that shard only.
 
 **One bad revision does not stop a shard.** Wikitext is whatever an editor saved, so
-parsing one revision runs under a time limit (`--revision-timeout`,
+parsing one revision, normalizing its references included, runs under a time limit (`--revision-timeout`,
 `EXTRACT_REVISION_TIMEOUT`, 60 s; a `SIGALRM` timer, which interrupts Python code but not
 a regex mid-match: the extractor's regexes are linear for that reason). A revision that
 times out or raises is skipped: it gets no rows, as a revision without references would,

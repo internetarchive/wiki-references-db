@@ -322,8 +322,8 @@ def process_revisions(revisions, staging, outputs: TierOutputs, domain: str, sou
     left to ``wcd dedup``.
     ``cache`` carries per-page memoized work across batches (a batch can end
     mid-page); without one, each call starts fresh.
-    Parsing a revision's wikitext (``extract_flags``, ``extract_all``) runs under
-    ``revision_timeout``. When it times out or raises and ``skipped`` is a list, the
+    Parsing a revision's wikitext (``extract_flags``, ``extract_all``, and normalizing its
+    references) runs under ``revision_timeout``. When it times out or raises and ``skipped`` is a list, the
     revision is appended to it and gets no rows; without a list the error propagates."""
     if cache is None:
         cache = PageRefCache()
@@ -345,6 +345,14 @@ def process_revisions(revisions, staging, outputs: TierOutputs, domain: str, sou
             with _time_limit(revision_timeout):
                 flags = extract_flags(text)
                 extracted = extract_all(text, domain=domain, template_cache=cache.templates)
+                # Normalizing a reference is the other step whose time wikitext decides (nested
+                # tags are super-linear in the normalizer: 1,000 deep took 32 s). Done here,
+                # under the limit, into the memo, so the loop below only writes rows for a
+                # revision that finished and finds every reference already normalized.
+                for ref in extracted["references"]:
+                    raw = ref.get('raw_reference')
+                    if raw and raw.strip():
+                        cache.normalize(raw)
         except Exception as exc:  # RevisionTimeout included
             if skipped is None:
                 raise

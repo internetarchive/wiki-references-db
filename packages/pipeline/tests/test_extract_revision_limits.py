@@ -70,3 +70,30 @@ def test_without_a_list_the_error_propagates(tmp_path, monkeypatch):
     revisions = [{"page_id": 1, "revision_id": 2, "revision_text": "x"}]
     with pytest.raises(ValueError):
         extract.process_revisions(revisions, None, None, domain=DOMAIN)
+
+
+def test_a_reference_that_normalizes_forever_skips_its_revision_whole(tmp_path, monkeypatch):
+    """Normalizing runs under the limit too, before any row of the revision is written."""
+    bundle = _bundle(tmp_path)
+    assert _run(tmp_path / "clean", bundle) == 0
+    every = _signal_revisions(tmp_path / "clean")
+
+    real, calls = extract.normalize_wikitext, []
+
+    def stuck_once(raw):
+        calls.append(raw)
+        if len(calls) == 3:   # the third distinct reference of the bundle
+            while True:
+                pass
+        return real(raw)
+
+    monkeypatch.setattr(extract, "normalize_wikitext", stuck_once)
+    assert _run(tmp_path, bundle, "--revision-timeout", "0.5") == 0
+    skipped = [json.loads(line) for line in (tmp_path / "staging" / "synthetic.skipped.jsonl").read_text().splitlines()]
+    assert len(skipped) == 1 and skipped[0]["error"].startswith("RevisionTimeout")
+    gone = skipped[0]["revision_id"]
+    assert _signal_revisions(tmp_path) == every - {gone}
+    # nothing of the skipped revision was written: no history row names it
+    hist = duckdb.connect().execute(
+        f"SELECT count(*) FROM read_parquet('{tmp_path}/pq/citation_history/**/*.parquet') WHERE revision_id = {gone}").fetchone()[0]
+    assert hist == 0
