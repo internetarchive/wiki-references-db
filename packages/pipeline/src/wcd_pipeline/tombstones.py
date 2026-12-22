@@ -2,15 +2,18 @@
 
 RevisionChest never rewrites a bundle. ``sync`` records the wiki's log events
 (``log_events``, loaded by ``stage0-load``), and this step derives from them the
-three tombstone tables the API filters on (``wcd_schema.postgres``):
+tombstone tables (``wcd_schema.postgres``):
 
 * ``page_tombstones``: a page deleted and not restored since;
 * ``revision_tombstones``: a revision whose text is hidden;
 * ``citation_instance_tombstones``: a citation instance that, on a page that is
-  not deleted, is present only in hidden revisions.
+  not deleted, is present only in hidden revisions;
+* ``contributor_tombstones``: a revision whose contributor is hidden. Bundles keep
+  the contributor's user id; nothing may serve or share it for these revisions.
+  Nothing serves user ids today, so no query filters on it yet.
 
 ``wcd tombstones --domain D`` replays every log event of the domain and replaces
-the domain's rows in the three tables, in one transaction: it owns them, and a
+the domain's rows in every tombstone table, in one transaction: it owns them, and a
 re-run gives the same rows. It runs at the end of a refresh, after ``stage0-load``
 (the new log events) and ``extract`` (``citation_history`` of the new revisions).
 
@@ -24,6 +27,8 @@ What the events mean (``replay``):
 * ``delete/revision`` and ``suppress/revision`` name revision ids and their new
   visibility: text hidden sets the tombstone, text shown lifts it. Hidden revisions
   stay hidden through a deletion and restoration of their page, as on the wiki.
+  The same events set or lift a revision's contributor tombstone from the user's
+  visibility, independently of the text's (``replay_contributors``).
 * Everything else (moves, merges, protections, log-entry visibility, redirects
   deleted to make way for a move) changes no tombstone.
 
@@ -72,6 +77,24 @@ def _hides_text(params) -> bool | None:
     return True   # no readable visibility: hidden, the safe reading
 
 
+def _hides_user(params) -> bool | None:
+    """Whether a revision-visibility event leaves the contributor hidden; ``None`` when
+    the event is not about revisions. ``new.user``, else bit 4 of ``new.bitmask``
+    (MediaWiki's DELETED_USER), else hidden, the safe reading."""
+    if not isinstance(params, dict) or params.get("type", "revision") != "revision":
+        return None
+    new = params.get("new")
+    if isinstance(new, dict):
+        if "user" in new:
+            return bool(new["user"])
+        if "bitmask" in new:
+            try:
+                return bool(int(new["bitmask"]) & 4)
+            except (TypeError, ValueError):
+                return True
+    return True
+
+
 def _revision_ids(params) -> list[int]:
     out = []
     for v in (params.get("ids") or []) if isinstance(params, dict) else []:
@@ -118,6 +141,25 @@ def replay(events, pages_titled) -> tuple[dict[int, tuple], dict[int, tuple]]:
                 else:
                     revisions.pop(rid, None)
     return pages, revisions
+
+
+def replay_contributors(events) -> dict[int, tuple]:
+    """The revisions whose contributor is hidden after one domain's log events, oldest
+    first: ``{revision_id: (since, rcid, page_id)}``. A page's deletion does not change
+    them; nor does its restoration (the wiki keeps a revision's visibility through both)."""
+    hidden: dict[int, tuple] = {}
+    for e in sorted(events, key=lambda e: (e["log_timestamp"], e["rcid"])):
+        if e["log_type"] not in LOG_TYPES or e["log_action"] != "revision":
+            continue
+        hides = _hides_user(e["log_params"])
+        if hides is None:
+            continue
+        for rid in _revision_ids(e["log_params"]):
+            if hides:
+                hidden.setdefault(rid, (e["log_timestamp"], e["rcid"], e["page_id"]))
+            else:
+                hidden.pop(rid, None)
+    return hidden
 
 
 def _pages_titled(con, domain_id: int):
@@ -177,11 +219,12 @@ def derive(engine, domain: str, parquet_dir: str | None) -> dict:
             "FROM log_events WHERE domain_id = :d AND log_type = ANY(:t)"),
             {"d": domain_id, "t": list(LOG_TYPES)}).mappings().all()
         pages, revisions = replay(events, _pages_titled(con, domain_id))
+        contributors = replay_contributors(events)
 
         # the page of each hidden revision, from the revisions the database tracks (the
         # event's page id is the fallback: a merge or import can move a revision)
         tracked = {}
-        ids = sorted(revisions)
+        ids = sorted(set(revisions) | set(contributors))
         for i in range(0, len(ids), BATCH):
             tracked.update(con.execute(text(
                 "SELECT revision_id, page_id FROM revisions WHERE domain_id = :d AND revision_id = ANY(:ids)"),
@@ -199,21 +242,26 @@ def derive(engine, domain: str, parquet_dir: str | None) -> dict:
             con.execute(text(f"DELETE FROM {table} WHERE domain_id = :d"), {"d": domain_id})
         page_rows = [{"d": domain_id, "p": pid, "s": since, "c": rcid} for pid, (since, rcid) in sorted(pages.items())]
         instance_rows = [{"i": cid, "d": domain_id, "p": pid} for cid, pid in sorted(instances.items())]
+        contributor_rows = [{"d": domain_id, "r": rid, "p": tracked.get(rid, pid), "s": since, "c": rcid}
+                            for rid, (since, rcid, pid) in sorted(contributors.items())]
         for sql, rows in (
                 ("INSERT INTO page_tombstones (domain_id, page_id, since, rcid) VALUES (:d, :p, :s, :c)", page_rows),
                 ("INSERT INTO revision_tombstones (domain_id, revision_id, page_id, since, rcid) VALUES (:d, :r, :p, :s, :c)",
                  revision_rows),
                 ("INSERT INTO citation_instance_tombstones (citation_instance_id, domain_id, page_id) VALUES (:i, :d, :p)",
-                 instance_rows)):
+                 instance_rows),
+                ("INSERT INTO contributor_tombstones (domain_id, revision_id, page_id, since, rcid) VALUES (:d, :r, :p, :s, :c)",
+                 contributor_rows)):
             for i in range(0, len(rows), BATCH):
                 con.execute(text(sql), rows[i:i + BATCH])
     return {"events": len(events), "pages": len(page_rows), "revisions": len(revision_rows),
-            "revisions_tracked": sum(1 for r in revision_rows if r["r"] in tracked), "citation_instances": len(instance_rows)}
+                        "revisions_tracked": sum(1 for r in revision_rows if r["r"] in tracked), "citation_instances": len(instance_rows),
+            "contributors": len(contributor_rows)}
 
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Derive a domain's tombstones (deleted pages, hidden revisions, citation "
-                                             "instances only in hidden revisions) from log_events")
+                                             "instances only in hidden revisions, hidden contributors) from log_events")
     ap.add_argument("--domain", required=True)
     ap.add_argument("--parquet-dir", default=os.environ.get("PARQUET_DIR"),
                     help="Parquet tier base directory (default: PARQUET_DIR); citation_history is read from it")
@@ -228,5 +276,5 @@ def main(argv=None) -> int:
         engine.dispose()
     log(f"{args.domain}: {n['events']} delete/suppress events -> {n['pages']} deleted page(s), {n['revisions']} hidden "
         f"revision(s) ({n['revisions_tracked']} tracked), {n['citation_instances']} citation instance(s) only in hidden "
-        f"revisions, in {time.time() - t0:.1f}s")
+        f"revisions, {n['contributors']} revision(s) with a hidden contributor, in {time.time() - t0:.1f}s")
     return 0

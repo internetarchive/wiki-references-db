@@ -356,7 +356,26 @@ class CitationInstanceTombstone(Base):
     __table_args__ = (Index('idx_ci_tombstones_page', 'domain_id', 'page_id'),)
 
 
-TOMBSTONE_TABLES = ('page_tombstones', 'revision_tombstones', 'citation_instance_tombstones')
+class ContributorTombstone(Base):
+    """A revision whose contributor the wiki has hidden (revision deletion of the user
+    name, or suppression). Bundles keep the contributor's user id (RevisionChest records
+    immutable revision data); a user id is never served or shared for a revision listed
+    here. Its own table, not a flag on ``revision_tombstones``: a hidden contributor
+    leaves the revision's text public."""
+    __tablename__ = 'contributor_tombstones'
+    domain_id = Column(Integer, nullable=False)
+    revision_id = Column(BigInteger, nullable=False)
+    page_id = Column(Integer)                                  # null when the revision is not tracked
+    since = Column(DateTime(timezone=False), nullable=False)
+    rcid = Column(BigInteger, nullable=False)
+    __table_args__ = (
+        PrimaryKeyConstraint('domain_id', 'revision_id', name='pk_contributor_tombstones'),
+        Index('idx_contributor_tombstones_page', 'domain_id', 'page_id'),
+    )
+
+
+TOMBSTONE_TABLES = ('page_tombstones', 'revision_tombstones', 'citation_instance_tombstones',
+                    'contributor_tombstones')
 
 
 class NormalizedCitation(Base):

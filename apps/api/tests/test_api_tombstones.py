@@ -45,7 +45,8 @@ def wiki_log(client, synthetic):
     finally:
         with db.engine.begin() as con:
             con.execute(text("DELETE FROM log_events"))
-        assert derive() == {"events": 0, "pages": 0, "revisions": 0, "revisions_tracked": 0, "citation_instances": 0}
+        assert derive() == {"events": 0, "pages": 0, "revisions": 0, "revisions_tracked": 0, "citation_instances": 0,
+                            "contributors": 0}
 
 
 def get(client, path, **params):

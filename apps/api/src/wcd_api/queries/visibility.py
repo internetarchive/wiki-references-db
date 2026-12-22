@@ -12,7 +12,9 @@ filters on them here:
   one revision that is not hidden;
 * a citation's text is served when at least one of its instances is;
 * a source is served on a page when a citation resolving to it there is, and at all
-  when it is served on at least one page.
+  when it is served on at least one page;
+* a contributor's user id is never served today. A route that ever serves one must
+  leave out the revisions in ``contributor_tombstones`` (the wiki hid who made them).
 
 The SQL fragments take the alias (or expression) of the row they test. The tombstone
 tables are small and keyed for these probes; with none recorded they cost an index miss.

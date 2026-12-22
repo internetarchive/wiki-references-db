@@ -63,3 +63,25 @@ def test_events_that_change_nothing():
               ev(5, "move", page_id=3, log_type="move"), ev(6, "delete", page_id=3, log_type="protect"),
               ev(7, "block", log_type="suppress")]
     assert replay(events, titled) == ({}, {})
+
+
+def test_hidden_contributors_follow_the_user_bit_not_the_text():
+    from wcd_pipeline.tombstones import replay_contributors
+
+    def vis(ids, **new):
+        return {"type": "revision", "ids": ids, "new": new}
+
+    events = [ev(1, "revision", page_id=3, params=vis([10], bitmask=4, content=False, user=True)),   # user only
+              ev(2, "revision", page_id=3, params=vis([11], bitmask=1, content=True, user=False)),   # text only
+              ev(3, "revision", page_id=3, params=vis([12], bitmask=5)),                              # both, bitmask alone
+              ev(4, "revision", page_id=3, params=vis([12], bitmask=1)),                              # user shown again
+              ev(5, "revision", page_id=4, params={"type": "revision", "ids": [13]}),                 # unreadable: hidden
+              ev(6, "revision", page_id=3, params=vis([14], bitmask=12, content=False, user=True), log_type="suppress"),
+              ev(7, "revision", params={"type": "logging", "ids": [15], "new": {"user": True}}),     # a log entry
+              ev(8, "delete", page_id=3), ev(9, "restore", page_id=3)]                                # keeps them
+    hidden = replay_contributors(events)
+    assert sorted(hidden) == [10, 13, 14]
+    assert hidden[10] == (datetime(2026, 1, 1, 0, 0, 1), 1, 3)
+    # the text tombstones are unchanged by the user bit
+    _, revs = replay(events, titled)
+    assert sorted(revs) == [11, 12, 13]
