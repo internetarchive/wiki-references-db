@@ -6,10 +6,11 @@ new host or bringing an existing one up to this standard. The build and refresh 
 themselves are in `docs/runbook.md`. Sizing and the split across machines are in
 `docs/design/proposed_hosting.md`.
 
-The templates it refers to are in `deploy/production/`. They have been checked as far as
-is possible without a host built to this layout: `visudo`, `systemd-analyze verify` and
-`systemd-analyze security`, and `roles.sql` run and dropped again on a scratch copy. They
-have not yet been installed on a production host. §11 gives the order for bringing an
+The templates it refers to are in `deploy/production/`. They have been checked with
+`visudo`, `systemd-analyze verify` and `security`, and `nft -c`, and `roles.sql` was run
+and dropped again on a scratch copy. `wcd-api.service` runs on the serving host
+(2026-12-22, with that host's data paths); the others have not yet been installed as they
+are. §11 gives the order for bringing an
 existing host up to it.
 
 ---
