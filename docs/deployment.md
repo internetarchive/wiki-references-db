@@ -6,11 +6,12 @@ new host or bringing an existing one up to this standard. The build and refresh 
 themselves are in `docs/runbook.md`. Sizing and the split across machines are in
 `docs/design/proposed_hosting.md`.
 
-The templates it refers to are in `deploy/production/`. They have been checked with
-`visudo`, `systemd-analyze verify` and `security`, and `nft -c`, and `roles.sql` was run
-and dropped again on a scratch copy. `wcd-api.service` runs on the serving host
-(2026-12-22, with that host's data paths); the others have not yet been installed as they
-are. §11 gives the order for bringing an
+The templates it refers to are in `deploy/production/`, and the Postgres roles are the
+migrations in `deploy/migrations/`. They have been checked with `visudo`,
+`systemd-analyze verify` and `security`, and `nft -c`; the migrations were run twice on a
+scratch cluster. Since 2026-12-22 the serving host runs on them: the three units, sudoers,
+`pg_hba`, the firewall and the migrations, with that host's data paths (plan §§46–47). The
+nginx file has not been installed: the proxy runs on another host. §11 gives the order for bringing an
 existing host up to it.
 
 ---
@@ -121,7 +122,9 @@ publish, the forced command, switching after catch-up) is to be built with the m
 
 - `wcd-bundles` can **read** the bundles. `wcd-serve` can **read** the serving snapshot.
 - Only `wcd-pipeline` may `sudo`, and only to run `systemctl restart wcd-api`
-  (`deploy/production/sudoers-wcd`).
+  (`deploy/production/sudoers-wcd`). If the image's cloud-init gave an operator
+  `NOPASSWD:ALL`, a later `PASSWD: ALL` line for that user in `/etc/sudoers.d/wcd` requires
+  the password again without editing cloud-init's file.
 
 ### Postgres roles
 
@@ -233,14 +236,23 @@ sudo visudo -cf deploy/production/sudoers-wcd && sudo install -m 440 deploy/prod
    log_disconnections = on
    ```
 
-2. **Roles and databases:**
+2. **Roles, databases and grants** come from the deployment migrations in
+   `deploy/migrations/`. They are idempotent, so the runner applies all of them in order,
+   on a new host and again on every deploy:
 
    ```
-   sudo -u postgres psql -v ON_ERROR_STOP=1 < deploy/production/roles.sql
-   sudo -u postgres psql -d wcd -v db=wcd -v owner=wcd_pipeline < deploy/create_api_role.sql
+   deploy/migrations/apply.sh
    ```
 
-3. **Authentication.** Replace `pg_hba.conf` with the lines in
+   - **A host built before the service roles** (every object owned by one login role) is
+     handed over with `-v legacy_owner=<role>`.
+   - **Operators:** `-v operator=<role>` makes an operator's login role a member of
+     `wcd_pipeline` and `wcd_test`.
+   - **New migrations:** a change to roles or grants is a new numbered file, never an edit
+     made by hand on one host.
+
+3. **Authentication.** Operators connect by name (one `local all <operator> peer` line each).
+   Replace `pg_hba.conf` with the lines in
    `deploy/production/pg_hba-wcd.conf`, and add its ident map to `pg_ident.conf`, for every
    cluster. Then:
 
@@ -340,7 +352,9 @@ this way without being able to damage the host or the archive.
 - **Account.** `wcd-agent`, its own SSH key, no password, not in `wcd-admin`. It works in its
   own checkout (`~wcd-agent/wcd`) and venv for development and tests.
 - **Tests.** `WCD_TEST_DATABASE_URL=postgresql:///wcd_test?user=wcd_test`. The role can't
-  connect to `wcd`, so a mistaken URL fails instead of dropping the real schema.
+  connect to `wcd`, so a mistaken URL fails instead of dropping the real schema. Point
+  `STAGING_DIR` and `DUCKDB_TEMP_DIRECTORY` at a directory of the agent's own: a `.env` in the
+  development checkout may name the pipeline's, which the agent can't write.
 - **Operating the pipeline.** `sudo -u wcd-pipeline …`, with the pipeline's settings:
 
   ```

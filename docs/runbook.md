@@ -611,8 +611,8 @@ contract.
 `/etc/wcd`, sandboxed units, firewall, reverse proxy, agents): `docs/deployment.md`.
 
 **A read-only role.** The service connects as `wcd_api`, which can only `SELECT`
-(`deploy/create_api_role.sql`, which also gives the pg_hba/pg_ident lines for peer
-authentication; `deploy/wcd-api.service` sets `PGUSER=wcd_api`). The pipeline keeps its
+(`deploy/migrations/`; the pg_hba/pg_ident lines for peer authentication are in
+`deploy/production/pg_hba-wcd.conf`; `deploy/wcd-api.service` sets `PGUSER=wcd_api`). The pipeline keeps its
 own role; tables it creates later are granted to `wcd_api` by default privileges. Each
 query has a `statement_timeout` (`API_STATEMENT_TIMEOUT_SECONDS`, 30 s), and a cancelled
 query answers 503. A citation's detail lists its first 1,000 instances and leaves out the

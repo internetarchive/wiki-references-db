@@ -1438,6 +1438,40 @@ Found while checking the API for per-request limits. One request for the detail 
 
 **Open.** The rest of `docs/deployment.md` §11 on this host.
 
+## 47. Deployment migrations; the serving host on the deployment layout (2026-12-22)
+
+**Migrations.** The Postgres roles, databases and grants are idempotent SQL in `deploy/migrations/`, applied in order on every deploy by `apply.sh`. They replace `deploy/production/roles.sql` and `deploy/create_api_role.sql`.
+- `0001`: the service roles.
+- `0002`: databases, owners and connect rights, plus the API's grants. `-v legacy_owner` hands over a database built under one login role.
+- `0003`: `-v operator` membership for an operator.
+- No tracking table: every migration is idempotent, and tables are defined only in `wcd_schema`.
+- Tested on a scratch cluster (port 5499, then dropped) for a database owned by one legacy role and for a new host, each applied twice.
+
+**The serving host, now on `docs/deployment.md`'s layout** (after §46):
+- **Database:** migrations applied with `-v legacy_owner=jh -v operator=jh`. `wcd` belongs to `wcd_pipeline` and `wcd_test` to `wcd_test`. `PUBLIC` lost CONNECT; `jh` keeps access as a member.
+- **Postgres auth:** named `pg_hba` lines and one ident map on both clusters, with no catch-all or TCP lines. Each refused path was checked: the test role into `wcd`, OS users without a mapping, TCP.
+- **Replication:** streams as `wcd_replicator` (it was `postgres`).
+- **Sync:** runs as `wcd-sync` under the template's sandbox (exposure 1.5). Bundles are `wcd-sync:wcd-bundles`, 2750/640.
+- **Pipeline data:** `wcd-pipeline`. The Parquet tier and serving snapshots (hard-linked) are group `wcd-serve`; work, staging and spill are `wcd-pipeline` only. About 8M entries, three minutes, with the API serving throughout.
+- **Refresh:** runs as `wcd-pipeline` from `/srv/wcd/app` with `/etc/wcd/pipeline.env`. A temporary copy of the unit with the same sandbox confirmed:
+  - writes to each data directory;
+  - reads of the bundles;
+  - `run_weekly.sh`;
+  - `replica.sh status`;
+  - `wcd tombstones` (186 s, the same counts as §41);
+  - the sudo restart of the API.
+- **Firewall:** nftables. Inbound is SSH, the API port from the proxy only, DHCP and ICMP. It was applied with a timed automatic rollback, made permanent once proxy traffic passed.
+- **sudo:** `jh` needs its password for root, through a later `PASSWD: ALL` line over cloud-init's `NOPASSWD:ALL`. Acting as `wcd-pipeline` and restarting the API stay passwordless.
+
+**Decisions taken without asking.**
+- Data stays in `/app/wcd/data` rather than `/srv/wcd`: 3 TB on another filesystem, and the refresh state records absolute paths.
+- The firewall leaves SSH open to all (sshd is key-only); only one client address has been seen.
+- The image's `debian` account, with cloud-init's `NOPASSWD:ALL` and no SSH keys, is left for console access.
+
+**Open.**
+- The first scheduled refresh under `wcd-pipeline` is 2026-12-26.
+- Deploying to `/srv/wcd/app` now needs an operator's password.
+
 ## 48. Normalizing runs under the per-revision time limit (2026-12-22)
 
 **What.** §44's time limit covered `extract_flags` and `extract_all`, but not normalizing each reference, which happened later in the row loop. The normalizer is super-linear on nested tags. Measured: 200 nested `<span>`s take 3 s and 1,000 take 32 s, for a 13 KB reference. It has no recursion problem: mwparserfromhell caps nesting depth itself.
