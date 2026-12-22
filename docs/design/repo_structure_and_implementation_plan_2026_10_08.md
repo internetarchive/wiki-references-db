@@ -1392,3 +1392,28 @@ Found while checking the API for per-request limits. One request for the detail 
 **Open.**
 - A C call in progress (a regex mid-match, `mwparserfromhell`'s tokenizer) is not interrupted by the timer. No other super-linear pattern is known; the extractor's remaining regexes have not all been audited.
 - Nothing checks the skipped files after a build beyond the log and the per-shard limit. `grep -h . $STAGING/*/*.skipped.jsonl` lists them.
+
+## 45. A production deployment process (2026-12-22)
+
+**What.** `docs/deployment.md`, with templates in `deploy/production/`: how an operator, or an agent working with one, sets up a WCD host where each process holds only the access it needs.
+- **Retention policy:** retain and restrict. Deleted and hidden revisions stay in the bundles; the API applies tombstones when serving (§41). Compaction is for copies given to others, and a visibility re-check pass would cover suppressions. Both are planned, not built.
+- **Identities:** OS users `wcd-sync`, `wcd-pipeline`, `wcd-api` (and `wcd-agent`). Postgres roles `wcd_pipeline` (owner, replay control, `pg_monitor`), `wcd_api` (§43), `wcd_test` (no way into `wcd`), `wcd_replicator`. Peer authentication through one ident map, and no catch-all `pg_hba` line.
+- **Files:** a root-owned checkout and venv; bundles readable by the pipeline only; the serving snapshot readable by the API only; settings in `/etc/wcd`, never in the checkout.
+- **Units** for sync, the API and the refresh, sandboxed (`systemd-analyze security`: 1.3, 1.5 and 5.2). The only service sudo is the pipeline restarting the API.
+- **Network:** an nftables firewall and an nginx proxy with rate limits.
+- **Also covered:** a checklist that proves the constraints, what an agent may do and what it hands to a human, operations (deploys, backups, undeletion, compromise), and an order for migrating an existing host.
+- **Code change:** `scripts/refresh/run_weekly.sh` sources `./.env` only when there is one, so the refresh can take its settings from the unit's `EnvironmentFile=`.
+
+**Verification.**
+- `visudo -cf` on the sudoers file. `systemd-analyze verify` on the units: no errors beyond the target paths missing on this host.
+- `roles.sql` run on the primary with its roles and databases renamed, inspected (ownership, ACLs, replication flag, replay grants, `pg_monitor`), then dropped.
+- Not checked: the nftables file (`nft` is not installed here) and the nginx file. Nothing has been installed on a host built to this layout.
+
+**Decisions taken without asking.**
+- `/srv/wcd` paths; `wcd-*` user names; sudoers rather than polkit for the one restart (so the refresh unit keeps `NoNewPrivileges` off).
+- nginx in the proxy template, because rate limiting is built in.
+- An agent may act as the pipeline user without a password.
+
+**Open.**
+- Bringing the serving host up to this layout (`docs/deployment.md` §11); its comparison against the layout is kept off the repository.
+- The visibility re-check pass and compaction (§3 of the guide).

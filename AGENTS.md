@@ -110,6 +110,8 @@ and pass `--frozen`, e.g.
 * Why it is that way: `docs/design/decisions_2026_09_01.md`,
   `decisions_2026_09_10.md`; history and open items in the implementation plan.
 * How to run, re-run or serve a build: `docs/runbook.md`.
+* How to set up a production host (users, permissions, Postgres roles, sandboxed units,
+  firewall, what an agent may do there): `docs/deployment.md`, templates in `deploy/production/`.
 * Fixtures and goldens: `fixtures/README.md`.
 
 ## Skills
