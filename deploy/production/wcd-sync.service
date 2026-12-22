@@ -1,0 +1,53 @@
+# RevisionChest sync for a production host (docs/deployment.md): appends the wiki's recent
+# changes to the bundles under /srv/wcd/sync. Runs as wcd-sync, the only writer of the
+# bundles; files are group wcd-bundles (the directory is setgid), mode 640, so the pipeline
+# can read them and nothing else can. A restart resumes from recentchanges/position.json.
+#
+#   sudo install -m 644 deploy/production/wcd-sync.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now wcd-sync
+[Unit]
+Description=RevisionChest sync (recent changes into revision bundles) for WCD
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=wcd-sync
+Group=wcd-bundles
+# SYNC_DOMAIN, SYNC_SINCE (first start only), UA_APP_NAME, UA_CONTACT_INFO
+EnvironmentFile=/etc/wcd/sync.env
+ExecStart=/usr/local/bin/RevisionChest sync --domain ${SYNC_DOMAIN} \
+    -o /srv/wcd/sync/${SYNC_DOMAIN} --parquet /srv/wcd/sync/${SYNC_DOMAIN}/meta/ \
+    --namespace 0 --ongoing --interval 5 --since ${SYNC_SINCE}
+Restart=always
+RestartSec=60
+UMask=0027
+
+# --- sandbox ---
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/srv/wcd/sync
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+CapabilityBoundingSet=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+# HTTPS to the wiki only; it needs no database
+RestrictAddressFamilies=AF_INET AF_INET6
+InaccessiblePaths=-/srv/wcd/work -/srv/wcd/parquet -/srv/wcd/serving -/srv/wcd/backup
+InaccessiblePaths=-/etc/wcd/pipeline.env -/etc/wcd/api.env
+
+[Install]
+WantedBy=multi-user.target
