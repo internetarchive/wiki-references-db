@@ -1437,3 +1437,18 @@ Found while checking the API for per-request limits. One request for the detail 
 - Sync resumed from its committed position under systemd.
 
 **Open.** The rest of `docs/deployment.md` §11 on this host.
+
+## 48. Normalizing runs under the per-revision time limit (2026-12-22)
+
+**What.** §44's time limit covered `extract_flags` and `extract_all`, but not normalizing each reference, which happened later in the row loop. The normalizer is super-linear on nested tags. Measured: 200 nested `<span>`s take 3 s and 1,000 take 32 s, for a 13 KB reference. It has no recursion problem: mwparserfromhell caps nesting depth itself.
+
+`process_revisions` now normalizes every reference of a revision inside the guarded block, into `PageRefCache`'s memo. That memo is cleared only when a new page starts, so the row loop finds every reference already normalized. A revision that times out is skipped before any of its rows are written. Output is unchanged.
+
+**Verification.**
+- A new test in `test_extract_revision_limits.py`: a reference whose normalization never ends skips its revision, which leaves no history row. Without the change the test hangs until killed.
+- The Stage 1 golden, page-dedup and cache tests pass.
+
+**Decisions taken without asking.**
+- No depth limit inside the normalizer. It would change the normalized text, and so the hashes, of the references it cut off. That goes with SCA-753, the nested-template bug fix and hash versioning for the next full rebuild.
+
+**Open.** SCA-753.
