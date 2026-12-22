@@ -1,0 +1,23 @@
+# Weekly update PRs for the lockfiles this repository owns. The submodules (extractor,
+# normalizer, RevisionChest) are updated in their own repositories and reach this one by a
+# pointer bump (skill wcd-submodules), so there is no gitsubmodule entry.
+version: 2
+updates:
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+  - package-ecosystem: cargo
+    directory: /rust/wikidata-refs
+    schedule:
+      interval: weekly
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

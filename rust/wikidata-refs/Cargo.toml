@@ -22,8 +22,8 @@ mwrev = "0.1"
 scatter-wikibase-model = { git = "https://github.com/scatterbase/triplespace", branch = "main" }
 scatter-wikibase-changeset = { git = "https://github.com/scatterbase/triplespace", branch = "main" }
 serde_json = "1"
-arrow = { version = "53.0", default-features = false }
-parquet = { version = "53.0", default-features = false, features = ["arrow", "zstd"] }
+arrow = { version = "60.2", default-features = false }
+parquet = { version = "60.2", default-features = false, features = ["arrow", "zstd"] }
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 clap = { version = "4.5", features = ["derive"] }
 rayon = "1.10"
