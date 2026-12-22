@@ -65,7 +65,7 @@ jobs:
           name: revisionchest-linux-x86_64
           path: bin
       - run: chmod +x bin/RevisionChest
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@v7
       - run: uv sync --locked --python 3.12
       - run: uv run pytest -q
         env:
@@ -87,6 +87,6 @@ jobs:
         working-directory: rust/revisionchest
       - run: cargo audit
         working-directory: rust/wikidata-refs
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@v7
       - run: uv export --locked --all-packages --no-emit-workspace --no-hashes -o requirements-audit.txt
       - run: uvx pip-audit -r requirements-audit.txt --no-deps --disable-pip
