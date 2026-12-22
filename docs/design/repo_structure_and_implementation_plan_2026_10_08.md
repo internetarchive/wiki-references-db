@@ -1523,7 +1523,7 @@ A hidden contributor is now handled as hidden text is: retained and restricted.
 
 **What landed.**
 - **wiki-references-db** (this PR): `uv.lock` moves certifi and opentelemetry-api past their advisories. `rust/wikidata-refs` moves to parquet/arrow 60.2 and an updated lockfile (8 RustSec vulnerabilities, all in zstd, thrift, serde_json and url). CI gains an `audit` job: `cargo audit` on RevisionChest's lockfile as pinned and on wikidata-refs', and `pip-audit` on `uv.lock`. CI now runs weekly as well as on changes, and syncs with `uv sync --locked`. Dependabot covers uv, wikidata-refs' cargo and Actions; the submodules are left out, as they update by pointer bump.
-- **RevisionChest #27**: parquet/arrow 60.2, zstd 0.14 and `cargo update`, which clear 19 vulnerabilities (rustls, rustls-webpki, h2, postgres-protocol, tokio-postgres, serde_json, bytes, url, thrift, zstd*); `rust-version` 1.88; the repository's own CI (tests with Postgres, clippy, fmt, `cargo audit`) and Dependabot.
+- **RevisionChest #27** (merged; the pointer moves to `2b2dca6` here): parquet/arrow 60.2, zstd 0.14 and `cargo update`, which clear 19 vulnerabilities (rustls, rustls-webpki, h2, postgres-protocol, tokio-postgres, serde_json, bytes, url, thrift, zstd*); `rust-version` 1.88; the repository's own CI (tests with Postgres, clippy, fmt, `cargo audit`) and Dependabot.
 - **wiki-references-extractor #10**: the normalizer dependency is a git URL at a commit, so a standalone install never resolves the unregistered PyPI name `wiki-citation-normalizer`; CI (3.10 and 3.13, `pip-audit`) and Dependabot.
 - **wiki-references-normalizer #2**: CI (3.10 and 3.13, `pip-audit`) and Dependabot.
 
@@ -1539,7 +1539,6 @@ A hidden contributor is now handled as hidden text is: retained and restricted.
 - No lockfiles in the two Python libraries: they are installed into other environments, where a lockfile has no effect. Dependabot and a weekly `pip-audit` give the same warning.
 
 **Open.**
-- The `audit` job fails on RevisionChest's pinned lockfile until RevisionChest #27 merges and the pointer is bumped.
 - Whether to claim `wiki-citation-normalizer` (and `wiki-references-extractor`) on PyPI is for the repo owners to decide.
 - mwrev and mwdump on crates.io still declare zstd 0.13 in their published versions (0.13.6 is patched); a release is up to the maintainers.
 - The serving host's RevisionChest binary should be rebuilt once #27 is merged.
