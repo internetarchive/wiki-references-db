@@ -2,6 +2,8 @@ name: ci
 on:
   push:
   pull_request:
+  schedule:
+    - cron: "23 6 * * 1"   # weekly, for advisories published against locked dependencies
 jobs:
   rust:
     runs-on: ubuntu-latest
@@ -64,8 +66,27 @@ jobs:
           path: bin
       - run: chmod +x bin/RevisionChest
       - uses: astral-sh/setup-uv@v5
-      - run: uv sync --python 3.12
+      - run: uv sync --locked --python 3.12
       - run: uv run pytest -q
         env:
           WCD_TEST_DATABASE_URL: postgresql://wcd:wcd@127.0.0.1:5432/wcd_test
           REVISIONCHEST_BIN: ${{ github.workspace }}/bin/RevisionChest
+
+  audit:
+    # Known vulnerabilities in the lockfiles: RustSec for both Rust workspaces, PyPI/OSV for
+    # uv.lock. A vulnerability fails the job; unmaintained, unsound or yanked crates are warnings.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+      - run: cargo audit
+        working-directory: rust/revisionchest
+      - run: cargo audit
+        working-directory: rust/wikidata-refs
+      - uses: astral-sh/setup-uv@v5
+      - run: uv export --locked --all-packages --no-emit-workspace --no-hashes -o requirements-audit.txt
+      - run: uvx pip-audit -r requirements-audit.txt --no-deps --disable-pip
