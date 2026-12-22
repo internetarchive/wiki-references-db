@@ -1,0 +1,17 @@
+# /etc/sudoers.d/wcd (docs/deployment.md). Install with
+#   sudo visudo -cf deploy/production/sudoers-wcd && sudo install -m 440 deploy/production/sudoers-wcd /etc/sudoers.d/wcd
+#
+# The services hold no general root. Root (users, Postgres roles and pg_hba, units,
+# firewall) is for the human operators, in group wcd-admin, with their own passwords.
+
+%wcd-admin ALL=(ALL:ALL) ALL
+
+# Publishing a refresh points the API at the new snapshot and restarts it
+# (scripts/serving/replica.sh, serve()). This one command, nothing else.
+wcd-pipeline ALL=(root) NOPASSWD: /usr/bin/systemctl restart wcd-api.service, /usr/bin/systemctl restart wcd-api
+
+# An agent operating the pipeline (docs/deployment.md, "Agents") acts as wcd-pipeline,
+# which can do anything the pipeline can, to the data it owns, and nothing as root. It may
+# read the services' logs and status, and restart the API as publishing does.
+wcd-agent ALL=(wcd-pipeline) NOPASSWD: ALL
+wcd-agent ALL=(root) NOPASSWD: /usr/bin/systemctl restart wcd-api.service, /usr/bin/systemctl status *, /usr/bin/journalctl -u wcd-*

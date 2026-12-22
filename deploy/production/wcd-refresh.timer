@@ -1,0 +1,9 @@
+[Unit]
+Description=Weekly WCD refresh, Saturdays 22:00 UTC
+
+[Timer]
+OnCalendar=Sat *-*-* 22:00:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -607,6 +607,9 @@ bucket partition per request; it needs read access to `$PARQUET_DIR` and no
 DuckDB extension. `/healthz` is the liveness check; `/openapi.json` the
 contract.
 
+**A production host** (separate users for sync, the pipeline and the API, settings in
+`/etc/wcd`, sandboxed units, firewall, reverse proxy, agents): `docs/deployment.md`.
+
 **A read-only role.** The service connects as `wcd_api`, which can only `SELECT`
 (`deploy/create_api_role.sql`, which also gives the pg_hba/pg_ident lines for peer
 authentication; `deploy/wcd-api.service` sets `PGUSER=wcd_api`). The pipeline keeps its

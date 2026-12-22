@@ -1,0 +1,47 @@
+# The weekly refresh for a production host (docs/deployment.md): scripts/refresh/run_weekly.sh
+# as wcd-pipeline, which owns the database (role wcd_pipeline), reads the bundles (group
+# wcd-bundles), writes the work directory, the Parquet tier and the serving snapshots, and
+# may restart wcd-api and nothing else as root (deploy/production/sudoers-wcd).
+#
+#   sudo install -m 644 deploy/production/wcd-refresh.service deploy/production/wcd-refresh.timer /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now wcd-refresh.timer
+[Unit]
+Description=WCD weekly incremental refresh (wcd refresh, scripts/refresh/run_weekly.sh)
+After=postgresql.service
+
+[Service]
+Type=oneshot
+User=wcd-pipeline
+Group=wcd-pipeline
+SupplementaryGroups=wcd-bundles wcd-serve
+WorkingDirectory=/srv/wcd/app
+# DATABASE_URL, PARQUET_DIR, REFRESH_*, SERVING_*, DUCKDB_TEMP_DIRECTORY, ... (example.env)
+EnvironmentFile=/etc/wcd/pipeline.env
+# the venv belongs to the deploy step: uv must use it as it is, never re-sync it
+Environment=UV_PROJECT_ENVIRONMENT=/srv/wcd/venv UV_NO_SYNC=1 UV_FROZEN=1 UV_CACHE_DIR=/srv/wcd/work/.uv-cache
+Environment=PATH=/srv/wcd/venv/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/srv/wcd/app/scripts/refresh/run_weekly.sh
+TimeoutStartSec=infinity
+# the serving snapshot is read by wcd-api through group wcd-serve
+UMask=0027
+
+# --- sandbox ---
+# NoNewPrivileges stays off: publishing runs `sudo systemctl restart wcd-api` (one sudoers
+# rule). Everything else is confined.
+ProtectSystem=strict
+ReadWritePaths=/srv/wcd/work /srv/wcd/parquet /srv/wcd/serving
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+InaccessiblePaths=-/etc/wcd/sync.env -/etc/wcd/api.env -/srv/wcd/backup

@@ -4,7 +4,9 @@
 # manual run and the timer from overlapping. Exit status is the refresh's.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-set -a; . ./.env; set +a
+# settings from the repository's .env when there is one; a production host has none in the
+# checkout and gives them through the unit's EnvironmentFile= (docs/deployment.md)
+if [ -f ./.env ]; then set -a; . ./.env; set +a; fi
 : "${REFRESH_DOMAIN:?}" "${REFRESH_SYNC_DIR:?}" "${REFRESH_SYNC_META:?}" "${REFRESH_WORK_DIR:?}"
 mkdir -p "$REFRESH_WORK_DIR"
 exec 9>"$REFRESH_WORK_DIR/.lock"

@@ -1,0 +1,61 @@
+# wcd-api for a production host (docs/deployment.md). Runs as wcd-api, which can read the
+# serving Parquet snapshot and log in to Postgres as the read-only role wcd_api, and
+# nothing else: no bundles, no pipeline work or Parquet tier, no other service's secrets.
+#
+#   sudo install -m 644 deploy/production/wcd-api.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now wcd-api
+#   systemd-analyze security wcd-api     # exposure score; see docs/deployment.md
+[Unit]
+Description=Wikipedia Citations Database API (/api/v2, /api/v1 aliases, dashboard)
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+User=wcd-api
+Group=wcd-api
+SupplementaryGroups=wcd-serve
+WorkingDirectory=/srv/wcd/app
+# settings (API_*, WIKIPEDIA_API_*, API_HOST); then what replica.sh writes on every publish
+# (DATABASE_URL naming no user, PARQUET_DIR)
+EnvironmentFile=/etc/wcd/api.env
+EnvironmentFile=-/srv/wcd/serving/api.env
+Environment=PGUSER=wcd_api PYTHONDONTWRITEBYTECODE=1
+ExecStart=/srv/wcd/venv/bin/wcd-api --host ${API_HOST} --port 8000 --workers 8
+Restart=always
+RestartSec=5
+MemoryMax=16G
+TimeoutStopSec=30
+UMask=0077
+
+# --- sandbox ---
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RemoveIPC=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+# the Postgres socket, the listening port, and HTTPS to the wikis (title and freshness lookups)
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+# belt and braces over the file modes: what this service must never read
+InaccessiblePaths=-/srv/wcd/sync -/srv/wcd/work -/srv/wcd/parquet -/srv/wcd/backup
+InaccessiblePaths=-/etc/wcd/pipeline.env -/etc/wcd/sync.env
+
+[Install]
+WantedBy=multi-user.target
