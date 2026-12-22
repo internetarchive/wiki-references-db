@@ -321,6 +321,22 @@ def test_a_query_past_the_statement_timeout_is_a_503(synthetic, monkeypatch):
         assert r.status_code == 503 and r.json()["code"] == 503
 
 
+
+def test_a_parquet_query_past_the_timeout_is_a_503(synthetic, monkeypatch):
+    from wcd_api.queries import pages as q
+
+    settings = Settings(database_url=("postgresql+psycopg2://" + DSN.split("://", 1)[1]), parquet_dir=synthetic["parquet_dir"],
+                        statement_timeout=1)
+
+    def slow(db, domain):
+        with db.duck() as duck:
+            duck.execute("SELECT count(*) FROM range(100000000000)").fetchall()
+
+    monkeypatch.setattr(q, "get_random_summary", slow)
+    with TestClient(create_app(settings, frontend_dir=None)) as c:
+        r = c.get("/api/v2/pages/random/summary")
+        assert r.status_code == 503 and r.json()["code"] == 503
+
 def test_citation_pages(client):
     # prefer a citation shared between the two pages; any citation of page A checks the single-page case
     cites = [c for rev in (1001, 1002, 1003)
@@ -491,13 +507,10 @@ def test_postgres_connections_do_not_jit(client):
 
 def test_request_duckdb_connections_are_limited(client):
     """Per-request DuckDB connections carry the API's limits, not DuckDB's 80 % of RAM."""
-    con = client.app.state.db.duck()
-    try:
+    with client.app.state.db.duck() as con:
         assert con.execute("SELECT current_setting('threads')").fetchone()[0] == 2
         limit = con.execute("SELECT current_setting('memory_limit')").fetchone()[0]
         assert limit.endswith("MiB") and float(limit.split()[0]) < 1024, limit   # 1GB = 953.6 MiB
-    finally:
-        con.close()
 
 
 def test_freshness(synthetic):
@@ -569,8 +582,8 @@ def test_non_host_domain_is_unknown_even_with_a_row(client, synthetic):
             assert client.get(f"/api/v2/pages/{planted}/101/{path}").status_code == 404, path
         assert client.get("/api/v2/templates/report", params={
             "domain": planted, "template": "Cite book", "parameter_key": "title", "parameter_value": "x"}).status_code == 404
-        with pytest.raises(ValueError):
-            db.bind(db.duck(), planted, 101, ("revisions",))
+        with pytest.raises(ValueError), db.duck() as duck:
+            db.bind(duck, planted, 101, ("revisions",))
     finally:
         with db.engine.begin() as con:
             con.execute(text("DELETE FROM domains WHERE value = :v"), {"v": planted})
@@ -580,16 +593,13 @@ def test_duckdb_connection_is_confined_to_the_parquet_directory(client):
     import duckdb
 
     db = client.app.state.db
-    duck = db.duck()
-    try:
+    with db.duck() as duck:
         db.bind(duck, "en.wikipedia.org", 101, ("revisions",))
         assert duck.execute("SELECT count(*) FROM revisions WHERE page_id = 101").fetchone()[0] > 0
         for statement in ("SELECT * FROM read_text('/etc/hostname')", "SELECT count(*) FROM glob('/etc/*')",
                           "SET enable_external_access = true", "INSTALL httpfs", "LOAD httpfs"):
             with pytest.raises(duckdb.Error):
                 duck.execute(statement).fetchall()
-    finally:
-        duck.close()
 
 
 # -- /article asks a wiki for a title only when the database tracks that wiki ---------

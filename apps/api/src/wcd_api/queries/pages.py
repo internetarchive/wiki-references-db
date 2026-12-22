@@ -73,8 +73,7 @@ def get_timeline(db: Database, domain: str, page_id: int) -> PageTimelineRespons
     with db.connect() as con:
         domain_id = require_domain_id(db, con, domain)
         header = page_header(con, domain, domain_id, page_id)
-    duck = db.duck()
-    try:
+    with db.duck() as duck:
         if db.has_dataset("page_revision_stats", domain):
             db.bind(duck, domain, page_id, ("page_revision_stats",))
             rows = duck.execute(f"SELECT {_STATS_COLS} FROM page_revision_stats WHERE page_id = ? ORDER BY timestamp, rev_id",
@@ -87,8 +86,6 @@ def get_timeline(db: Database, domain: str, page_id: int) -> PageTimelineRespons
                                 [page_id]).fetchall()
         else:
             raise Unavailable(f"No page_revision_stats for {domain} (Stage 8)")
-    finally:
-        duck.close()
     points = []
     for r in rows:
         counts = dict(zip(TYPE_COLUMNS, r[6:]))

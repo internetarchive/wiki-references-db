@@ -10,6 +10,7 @@ request that needs Parquet.
 from __future__ import annotations
 
 import os
+import threading
 from contextlib import contextmanager
 from typing import Iterator
 
@@ -61,23 +62,49 @@ class Database:
 
     # -- Parquet ----------------------------------------------------------
 
-    def duck(self) -> duckdb.DuckDBPyConnection:
+    @contextmanager
+    def duck(self) -> Iterator[duckdb.DuckDBPyConnection]:
         """A per-request connection, limited: DuckDB's defaults (80 % of RAM and every
         core, per connection) let a few concurrent requests run the host out of
         memory beside Postgres. A request reads one bucket partition (tens of MB).
 
         It is also confined: it can read files under the Parquet directory and nothing
         else (no other local file, no network, no extension loading), and the
-        configuration is locked, so a query cannot lift any of this."""
+        configuration is locked, so a query cannot lift any of this.
+
+        And it is timed: DuckDB has no statement_timeout, so a watchdog thread interrupts
+        the connection once the block has run ``statement_timeout`` seconds (the budget
+        covers every query in the block) and the running query raises
+        ``duckdb.InterruptException``, which main.py answers with a 503 like a cancelled
+        Postgres query. An interrupt reaches only a running query, so the watchdog repeats
+        it until the block ends."""
         con = duckdb.connect()
-        con.execute(f"SET memory_limit = '{self.settings.duckdb_memory_limit}'")
-        con.execute(f"SET threads = {int(self.settings.duckdb_threads)}")
-        con.execute("SET autoinstall_known_extensions = false")
-        con.execute("SET autoload_known_extensions = false")
-        con.execute("SET allowed_directories = [?]", [os.path.realpath(self.parquet_dir)])
-        con.execute("SET enable_external_access = false")
-        con.execute("SET lock_configuration = true")
-        return con
+        done = threading.Event()
+        watchdog = None
+        try:
+            con.execute(f"SET memory_limit = '{self.settings.duckdb_memory_limit}'")
+            con.execute(f"SET threads = {int(self.settings.duckdb_threads)}")
+            con.execute("SET autoinstall_known_extensions = false")
+            con.execute("SET autoload_known_extensions = false")
+            con.execute("SET allowed_directories = [?]", [os.path.realpath(self.parquet_dir)])
+            con.execute("SET enable_external_access = false")
+            con.execute("SET lock_configuration = true")
+            timeout = int(self.settings.statement_timeout)
+            if timeout > 0:
+                def interrupt_when_late() -> None:
+                    if done.wait(timeout):
+                        return
+                    while not done.is_set():
+                        con.interrupt()
+                        done.wait(0.05)
+                watchdog = threading.Thread(target=interrupt_when_late, name="duckdb-timeout", daemon=True)
+                watchdog.start()
+            yield con
+        finally:
+            done.set()
+            if watchdog is not None:
+                watchdog.join()
+            con.close()
 
     #: the column naming a revision, per dataset that has one row per revision or more
     REVISION_COLUMNS = {"revisions": "revision_id", "citation_history": "revision_id", "named_ref_uses": "revision_id",
