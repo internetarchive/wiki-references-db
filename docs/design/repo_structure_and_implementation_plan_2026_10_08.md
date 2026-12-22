@@ -1506,3 +1506,15 @@ A hidden contributor is now handled as hidden text is: retained and restricted.
 **Open.**
 - The bundles that already exist hold user ids for revisions collected before this. The table covers them once their events are in `log_events`.
 - Suppressions the wiki doesn't publish to anonymous clients are not in `log_events`, for contributors as for text (`docs/deployment.md` §3).
+
+## 50. A time limit for the API's Parquet queries (2026-12-22)
+
+**What landed.** `Database.duck()` (`apps/api/src/wcd_api/db.py`) is a context manager: next to its memory, thread and file-access limits, a watchdog thread interrupts the DuckDB connection once the block has run `API_STATEMENT_TIMEOUT_SECONDS` (30 s), the same setting as the Postgres `statement_timeout` (§43). The running query raises `duckdb.InterruptException`; `main.py` answers it with a 503, as for a cancelled Postgres query. The seven call sites use `with db.duck() as duck:`.
+
+**Decisions taken without asking.**
+- One setting for both engines rather than an `API_DUCKDB_TIMEOUT_SECONDS`: both bound how long one request may hold a worker. For DuckDB the budget is per block (a request's Parquet queries together), not per query, which is the stricter reading; the slowest real request measured (page sources of *United States*, §36) takes a few seconds.
+- The watchdog repeats the interrupt every 50 ms after the deadline, because DuckDB drops an interrupt sent while no query is running (1.5.6): a single timer firing between two queries would leave the second unlimited.
+
+**Verification.** `apps/api/tests/test_duck_timeout.py` (no database): a long query is interrupted within the budget, a sleep past the deadline followed by a query is interrupted, quick blocks run and close, 0 disables. A Postgres-tier test checks that a slow Parquet query is a 503. Full suite: 581 passed, 2 skipped.
+
+**Open.** Deploying to `/srv/wcd/app` and restarting `wcd-api`.
