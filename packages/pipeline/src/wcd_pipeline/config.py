@@ -11,10 +11,23 @@ accepted and assembled into a URL when ``DATABASE_URL`` is unset.
 from __future__ import annotations
 
 import os
+import sys
 
 from dotenv import load_dotenv
 
-load_dotenv()
+
+def _load_dotenv_if_readable() -> None:
+    """Load ``.env`` when the process may read it. A ``.env`` that belongs to another
+    user (a development checkout's, met by a service user run from it) is skipped with
+    a warning: the process then has only its environment, which on a production host
+    is the whole configuration (``/etc/wcd``, docs/deployment.md)."""
+    try:
+        load_dotenv()
+    except OSError as e:
+        print(f"warning: .env not loaded: {e}", file=sys.stderr)
+
+
+_load_dotenv_if_readable()
 
 _DB_PARTS = ("DB_HOST", "DB_PORT", "DB_NAME", "DB_USER", "DB_PASS")
 

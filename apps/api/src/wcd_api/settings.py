@@ -2,11 +2,22 @@
 from __future__ import annotations
 
 import os
+import sys
 from dataclasses import dataclass, field
 
 from dotenv import load_dotenv
 
-load_dotenv()
+
+def _load_dotenv_if_readable() -> None:
+    """As ``wcd_pipeline.config``: a ``.env`` the process may not read is skipped with a
+    warning, not a failure at import (the service's settings come from its environment)."""
+    try:
+        load_dotenv()
+    except OSError as e:
+        print(f"warning: .env not loaded: {e}", file=sys.stderr)
+
+
+_load_dotenv_if_readable()
 
 _DB_PARTS = ("DB_HOST", "DB_PORT", "DB_NAME", "DB_USER", "DB_PASS")
 
