@@ -89,7 +89,7 @@ impl Out {
         let tmp = dir.join(format!("{stem}.parquet.tmp"));
         let props = WriterProperties::builder()
             .set_compression(Compression::ZSTD(ZstdLevel::default()))
-            .set_max_row_group_size(ROW_GROUP)
+            .set_max_row_group_row_count(Some(ROW_GROUP))
             .build();
         let writer = ArrowWriter::try_new(File::create(&tmp).map_err(err)?, schema, Some(props))
             .map_err(err)?;
