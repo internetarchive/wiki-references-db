@@ -58,15 +58,12 @@ def get_revisions(db: Database, domain: str, page_id: int, limit: int = 100, off
             {"d": domain_id, "p": page_id, "l": limit, "o": offset}).all()
     counts: dict[int, int] = {}
     if revs and db.has_dataset("citation_history", domain):
-        duck = db.duck()
-        try:
+        with db.duck() as duck:
             db.bind(duck, domain, page_id, ("citation_history",))
             ids = [r[0] for r in revs]
             counts = dict(duck.execute(
                 "SELECT revision_id, count(DISTINCT citation_instance_id) FROM citation_history "
                 "WHERE page_id = ? AND revision_id IN (SELECT unnest(?::BIGINT[])) GROUP BY 1", [page_id, ids]).fetchall())
-        finally:
-            duck.close()
     return PageRevisionsResponse(
         domain=domain, page_id=page_id, total=int(total),
         revisions=[RevisionItem(revision_id=r[0], revision_timestamp=r[1], parent_revision_id=r[2],
@@ -97,15 +94,12 @@ def _templates(db: Database, domain: str, page_id: int, sha_by_id: dict[int, str
     if not sha_by_id:
         return out
     id_by_sha = {sha: nid for nid, sha in sha_by_id.items()}
-    duck = db.duck()
-    try:
+    with db.duck() as duck:
         db.bind(duck, domain, page_id, ("template_params",))
         rows = duck.execute(
             "SELECT normalized_sha1, template_name, offset_start, parameter_key, parameter_value FROM template_params "
             "WHERE page_id = ? AND normalized_sha1 IN (SELECT unnest(?::VARCHAR[])) "
             "ORDER BY normalized_sha1, offset_start, parameter_key", [page_id, list(id_by_sha)]).fetchall()
-    finally:
-        duck.close()
     grouped: dict[tuple, dict] = {}
     for sha, name, offset, key, value in rows:
         grouped.setdefault((id_by_sha[sha], name, offset), {})[key] = value
@@ -193,8 +187,7 @@ def get_citations(db: Database, domain: str, page_id: int, revision_id: int | No
 
         if not db.has_dataset("citation_history", domain):
             raise NotFound(f"No citation_history for {domain}")
-        duck = db.duck()
-        try:
+        with db.duck() as duck:
             db.bind(duck, domain, page_id, ("citation_history",))
             # every instance present at the revision, with its appearance range on the page
             present = duck.execute("""
@@ -203,8 +196,6 @@ def get_citations(db: Database, domain: str, page_id: int, revision_id: int | No
                        bool_or(h.revision_id = ?) AS in_next
                 FROM citation_history h JOIN present USING (citation_instance_id)
                 WHERE h.page_id = ? GROUP BY 1 ORDER BY 1""", [page_id, revision_id, next_rev or -1, page_id]).fetchall()
-        finally:
-            duck.close()
         # order: most recently seen first (as v1), then page through
         present.sort(key=lambda r: (ts.get(r[2]) or 0, r[0]), reverse=True)
         total = len(present)
@@ -272,8 +263,7 @@ def _history(db: Database, con, instances: list[dict], page_filter: tuple[str, i
         domain_id = db.domain_id(con, dom)
         pids = {i["page_id"] for i in instances if i["domain"] == dom}
         hidden[dom] = hidden_revisions(con, domain_id, pids) if domain_id is not None else []
-    duck = db.duck()
-    try:
+    with db.duck() as duck:
         for (dom, bucket), ids in by_part.items():
             if not db.has_dataset("citation_history", dom):
                 continue
@@ -286,8 +276,6 @@ def _history(db: Database, con, instances: list[dict], page_filter: tuple[str, i
                     LEFT JOIN revisions r ON r.revision_id = h.revision_id
                     ORDER BY r.revision_timestamp, h.revision_id""", [ids, hidden.get(dom, [])]).fetchall():
                 out.append(HistoryEntry(domain=dom, page_id=pid, revision_id=rid, revision_timestamp=rts))
-    finally:
-        duck.close()
     out.sort(key=lambda h: ((h.revision_timestamp.timestamp() if h.revision_timestamp else 0), h.revision_id))
     return out
 

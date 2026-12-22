@@ -91,8 +91,7 @@ def _duck_facts(db: Database, domain: str, page_id: int, gids: list[str], detail
     """(revisions [(id, ts)], runs {gid: [(lo, hi)]}, forms rows, reuse rows) for ``gids`` on the page.
     Positions are 0-based indexes into the revisions list. ``details=False``: runs only (forms and
     reuses empty), for ranking every source of a page by how long it lasted."""
-    duck = db.duck()
-    try:
+    with db.duck() as duck:
         db.bind(duck, domain, page_id, ("revisions", "citation_history", "citation_instances_denorm", "named_ref_uses"))
         revs = duck.execute("SELECT revision_id, revision_timestamp FROM revisions WHERE page_id = ? "
                             "ORDER BY revision_timestamp, revision_id", [page_id]).fetchall()
@@ -136,8 +135,6 @@ def _duck_facts(db: Database, domain: str, page_id: int, gids: list[str], detail
             SELECT names.g, names.name, min(used.pos), count(*) FILTER (WHERE used.pos = ?)
             FROM names JOIN used USING (name) GROUP BY 1, 2 ORDER BY 1, 2""", [latest, page_id, latest]).fetchall()
         return revs, runs, forms, reuses
-    finally:
-        duck.close()
 
 
 def _intervals(runs: list[tuple[int, int]], revs, current: bool):

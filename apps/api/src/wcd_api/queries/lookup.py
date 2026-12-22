@@ -57,15 +57,12 @@ def get_template_report(db: Database, domain: str, template_name: str, parameter
                 total = con.execute(text(
                     "SELECT n_citations FROM template_value_counts WHERE wiki_template_id = :w AND parameter_key = :k "
                     "AND parameter_value_md5 = CAST(md5(:v) AS bpchar)"), {"w": tmpl_id, "k": parameter_key, "v": parameter_value}).scalar()
-            duck = db.duck()
-            try:
+            with db.duck() as duck:
                 if total is None:
                     total = duck.execute(f"SELECT count(*) FROM {src} WHERE {where}", args).fetchone()[0]
                 shas = [r[0] for r in duck.execute(
                     f"SELECT normalized_sha1 FROM {src} WHERE {where} ORDER BY normalized_sha1 LIMIT ? OFFSET ?",
                     args + [limit, offset]).fetchall()]
-            finally:
-                duck.close()
         if tmpl_id is None and not total:
             raise NotFound(f"Template {name!r} not found on {domain}")
         rows = con.execute(text(
