@@ -225,7 +225,8 @@ sudo visudo -cf deploy/production/sudoers-wcd && sudo install -m 440 deploy/prod
 
 - **No `.env`.** There must be no `.env` in `/srv/wcd/app`. The pipeline and the API load a
   `.env` from the code's directory or its parents (python-dotenv), so a stray one there would
-  give every service its contents.
+  give every service its contents. A `.env` the process can't read (another user's, as when
+  a service user runs a command from a development checkout) is skipped with a warning.
 
 ### 7.4 Postgres
 
