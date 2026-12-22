@@ -232,12 +232,20 @@ sudo visudo -cf deploy/production/sudoers-wcd && sudo install -m 440 deploy/prod
    log_disconnections = on
    ```
 
-2. **Roles and databases:**
+2. **Roles, databases and grants** come from the deployment migrations in
+   `deploy/migrations/`. They are idempotent, so the runner applies all of them in order,
+   on a new host and again on every deploy:
 
    ```
-   sudo -u postgres psql -v ON_ERROR_STOP=1 < deploy/production/roles.sql
-   sudo -u postgres psql -d wcd -v db=wcd -v owner=wcd_pipeline < deploy/create_api_role.sql
+   deploy/migrations/apply.sh
    ```
+
+   - **A host built before the service roles** (every object owned by one login role) is
+     handed over with `-v legacy_owner=<role>`.
+   - **Operators:** `-v operator=<role>` makes an operator's login role a member of
+     `wcd_pipeline` and `wcd_test`.
+   - **New migrations:** a change to roles or grants is a new numbered file, never an edit
+     made by hand on one host.
 
 3. **Authentication.** Replace `pg_hba.conf` with the lines in
    `deploy/production/pg_hba-wcd.conf`, and add its ident map to `pg_ident.conf`, for every

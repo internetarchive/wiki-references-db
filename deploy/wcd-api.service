@@ -12,7 +12,7 @@
 # --host is the private address the reverse proxy reaches.
 #
 # The API connects as the read-only role wcd_api by peer authentication
-# (deploy/create_api_role.sql); DATABASE_URL names no user, so PGUSER chooses the role.
+# (deploy/migrations/); DATABASE_URL names no user, so PGUSER chooses the role.
 [Unit]
 Description=Wikipedia Citations Database API (/api/v2, /api/v1 aliases, dashboard)
 After=network-online.target postgresql.service
