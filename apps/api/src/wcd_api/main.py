@@ -10,6 +10,7 @@ import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+import duckdb
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
@@ -75,6 +76,12 @@ def create_app(settings: Settings | None = None, *, title_resolver=resolve_title
                 "error": "The query took too long and was stopped; try a narrower request.", "code": 503})
         log.exception("database error", exc_info=exc)
         return JSONResponse(status_code=500, content={"error": "Internal Server Error", "code": 500})
+
+    @app.exception_handler(duckdb.InterruptException)
+    async def _duck_timed_out(_: Request, exc: duckdb.InterruptException):
+        # Database.duck's watchdog interrupted a Parquet query past statement_timeout
+        return JSONResponse(status_code=503, content={
+            "error": "The query took too long and was stopped; try a narrower request.", "code": 503})
 
     @app.get("/healthz", tags=["meta"])
     def healthz():
