@@ -57,14 +57,41 @@ That is 56 vCPU and 160–288 GB of RAM, against 40 vCPU and 94 GB now.
 
 ## Changes this needs
 
-`scripts/serving/replica.sh` assumes one host:
+`scripts/serving/replica.sh` assumes one host. Across machines it changes as below, under the access rules of `docs/deployment.md` (added 2026-12-22).
 
-- **publish** builds the new snapshot with hard links to the previous one. Across machines it becomes `rsync --link-dest` from the pipeline VM to the replica VM.
-- **the guard** checks free space on the local disk. It must watch the replica VM's disk, where paused WAL now accumulates.
-- **serve** restarts the API with a local `sudo systemctl`. It becomes a command run on the replica VM (ssh, or a small endpoint).
-- `PRIMARY_URL` and `REPLICA_URL` are already settings.
+**The VMs are also trust boundaries.**
+- **Pipeline VM:** holds the bundles, which are the archive, with full text including deleted and hidden revisions. Nothing public reaches it.
+- **Primary VM:** runs Postgres only.
+- **Replica + API VM:** the only public-facing machine. It holds derived data (the replica, which includes citation text from hidden revisions, and the serving snapshot) and never the bundles. Nothing on it is irreplaceable, so it is rebuilt rather than repaired after a compromise.
 
-About a day's work, plus a test publish on the ci fixture before switching over.
+**Publishing is pushed from the pipeline VM, never pulled.** The public VM holds no credential into the pipeline VM.
+- **publish:** `rsync --link-dest` from the pipeline VM into the replica VM's `/srv/wcd/serving`, over SSH.
+- **serve** and **the guard:** the same SSH key, restricted on the replica VM to one forced command (`restrict,command=…` in `authorized_keys`). That command can only receive a snapshot, switch the API to a received snapshot and restart it, or report free space on the replica VM's disk, where paused WAL accumulates.
+
+**The API never connects to the primary.** On one host, publish points the API at the primary while the replica catches up. Across machines that would put a primary credential and a network path to the primary on the public VM. Instead, the API keeps serving the previous snapshot from the paused replica. Replay resumes, and once the replica has reached the primary's position, the API switches to the new snapshot and the replica together. The switch comes later by the catch-up time (4 s on 2026-12-21).
+
+**Cross-host connections** use `hostssl` from the one peer address, with `scram-sha-256` or client certificates (`cert clientcert=verify-full`, no stored password):
+
+| Connection | From → to | Role |
+|---|---|---|
+| builds and refreshes | pipeline → primary | `wcd_pipeline` |
+| replay pause and resume | pipeline → replica | `wcd_pipeline` (`PRIMARY_URL`, `REPLICA_URL` are already settings) |
+| streaming replication | replica → primary | `wcd_replicator` |
+| the API's queries | API → its local replica | `wcd_api`, peer authentication |
+
+**Firewall per VM:**
+
+| VM | Inbound | Outbound |
+|---|---|---|
+| Pipeline | SSH from admins | wiki HTTPS (sync, dumps); primary and replica 5432; replica VM SSH (publish) |
+| Primary | 5432 from the pipeline and replica VMs; SSH from admins | updates only |
+| Replica + API | 8000 from the proxy; SSH from admins, and from the pipeline VM for the forced command only; 5432 from the pipeline VM | primary 5432 (replication); wiki HTTPS (the API's title and freshness lookups) |
+
+**Agents and backups.**
+- An agent works on the pipeline VM. On the replica VM it needs at most read-only diagnostics.
+- Backups are taken from the pipeline VM (the bundles); the other two VMs are rebuilt rather than restored.
+
+About a day's work for `replica.sh`, plus the forced-command script, then a test publish on the ci fixture before switching over.
 
 ## Moving across
 
@@ -75,6 +102,8 @@ About a day's work, plus a test publish on the ci fixture before switching over.
 ## Cheaper variant
 
 Keep pipeline and primary on one VM, as now, with the primary on its own disk, and move only the replica and the API to a small second VM (8 vCPU, 32 GB, 3 TB). That gets the same isolation of the public site and keeps a real failover copy. The pipeline and primary still share CPU and RAM (96 GB would do), and there is a second machine to look after.
+
+For security it gives up little. The boundary that matters is between the public API and the archive, and this variant has it. A separate primary adds isolation of disk and memory, not of trust: the pipeline owns the database either way.
 
 ## Open
 

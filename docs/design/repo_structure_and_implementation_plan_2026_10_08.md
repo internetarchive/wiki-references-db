@@ -1401,6 +1401,7 @@ Found while checking the API for per-request limits. One request for the detail 
 - **Files:** a root-owned checkout and venv; bundles readable by the pipeline only; the serving snapshot readable by the API only; settings in `/etc/wcd`, never in the checkout.
 - **Units** for sync, the API and the refresh, sandboxed (`systemd-analyze security`: 1.3, 1.5 and 5.2). The only service sudo is the pipeline restarting the API.
 - **Network:** an nftables firewall and an nginx proxy with rate limits.
+- **Split hosts** (`proposed_hosting.md` updated to match): the VMs are trust boundaries. Publishing is pushed from the pipeline VM through one SSH forced command, so the public VM holds no credential into the pipeline VM. The API never connects to the primary; it switches after the replica catches up. Cross-host Postgres connections use `hostssl`, and each VM has its own firewall rules. The cheaper two-VM variant keeps the boundary that matters. `replica.sh`'s split form is to be built with the move.
 - **Also covered:** a checklist that proves the constraints, what an agent may do and what it hands to a human, operations (deploys, backups, undeletion, compromise), and an order for migrating an existing host.
 - **Code change:** `scripts/refresh/run_weekly.sh` sources `./.env` only when there is one, so the refresh can take its settings from the unit's `EnvironmentFile=`.
 

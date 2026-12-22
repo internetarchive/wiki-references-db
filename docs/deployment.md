@@ -67,10 +67,44 @@ Two layouts, both covered by this guide:
 - **One host** runs sync, the pipeline, the Postgres primary and replica, and the API. The
   firewall admits the reverse proxy to the API port and nothing else.
 - **Split hosts** (`docs/design/proposed_hosting.md`): pipeline, primary, and replica + API.
-  Connections between them use `hostssl` and `scram-sha-256` from the named peer only, and
-  the API host never mounts the bundles or the pipeline's disks.
+  The machines are also trust boundaries: the pipeline VM holds the archive, the replica + API
+  VM is the only one the public reaches, and it never holds the bundles. If budget allows
+  only two machines, keep the API and replica apart from the archive; that is the boundary
+  that matters.
 
 The reverse proxy runs on its own host in either layout.
+
+### Rules for split hosts
+
+- **Publishing is pushed from the pipeline VM, never pulled.** The public VM holds no
+  credential into the pipeline VM.
+  - The snapshot goes by `rsync --link-dest` over SSH.
+  - The same key is restricted on the replica VM to one forced command (`restrict,command=…`
+    in `authorized_keys` of `wcd-pipeline` there). It can only receive a snapshot, switch the
+    API to it and restart it, or report free disk space for the guard.
+- **The API never connects to the primary.** It serves the previous snapshot from the paused
+  replica until the replica has caught up after a refresh, then switches to the new snapshot
+  and the replica together. On one host, publish uses the primary for that window instead.
+- **Cross-host Postgres connections** use `hostssl` from the one peer address, with
+  `scram-sha-256` or client certificates (`cert clientcert=verify-full`):
+  - pipeline → primary as `wcd_pipeline`;
+  - pipeline → replica as `wcd_pipeline` (replay pause and resume);
+  - replica → primary as `wcd_replicator`.
+
+  The API reaches its local replica by peer authentication, with no secret.
+- **Firewall per VM.** Inbound only:
+  - **Pipeline:** SSH from admins.
+  - **Primary:** 5432 from the pipeline and replica VMs.
+  - **Replica + API:** 8000 from the proxy; SSH from admins and the pipeline VM (forced
+    command); 5432 from the pipeline VM.
+
+  The full table, with outbound, is in `proposed_hosting.md`.
+- **Agents** work on the pipeline VM. On the replica + API VM they get read-only diagnostics
+  at most.
+- **Backups** are taken on the pipeline VM. The other two are rebuilt, not restored (§10).
+
+`scripts/serving/replica.sh` implements the single-host form today. The split form (push
+publish, the forced command, switching after catch-up) is to be built with the move.
 
 ## 5. Identities
 
