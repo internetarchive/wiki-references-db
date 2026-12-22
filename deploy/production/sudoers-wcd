@@ -6,6 +6,11 @@
 
 %wcd-admin ALL=(ALL:ALL) ALL
 
+# A cloud image often gives its first user NOPASSWD:ALL in /etc/sudoers.d/90-cloud-init-users.
+# This file sorts after it and the last matching rule wins, so an operator's password is
+# required again with a line like this (above any narrow NOPASSWD rules for that user):
+# <operator> ALL=(ALL:ALL) PASSWD: ALL
+
 # Publishing a refresh points the API at the new snapshot and restarts it
 # (scripts/serving/replica.sh, serve()). This one command, nothing else.
 wcd-pipeline ALL=(root) NOPASSWD: /usr/bin/systemctl restart wcd-api.service, /usr/bin/systemctl restart wcd-api
