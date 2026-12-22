@@ -1418,3 +1418,22 @@ Found while checking the API for per-request limits. One request for the detail 
 **Open.**
 - Bringing the serving host up to this layout (`docs/deployment.md` §11); its comparison against the layout is kept off the repository.
 - The visibility re-check pass and compaction (§3 of the guide).
+
+## 46. The deployment templates on the serving host (2026-12-22)
+
+**What.** First steps of bringing the serving host up to `docs/deployment.md`:
+- service users and groups;
+- settings split into `/etc/wcd`;
+- a root-owned deploy checkout and venv (`/srv/wcd/app`, `/srv/wcd/venv`), so the services no longer run the development checkout;
+- sync as a systemd service;
+- the API as `wcd-api` under the template's sandbox (`systemd-analyze security` 1.4) and the read-only role.
+
+**Template fix.** `deploy/production/wcd-api.service` denied `@resources` as well as `@privileged`. The API was killed with SIGSYS at start-up, and the site was down from 01:07 to 01:08 UTC while the unit was corrected. Testing each group with `systemd-run` showed that `~@privileged` runs and `~@resources` kills it. The template now denies `@privileged` only. `nftables-wcd.conf` passes `nft -c`.
+
+**Verification.**
+- Every probed route answers 200 under the sandbox. That includes `/article?url=` and freshness, which make outbound lookups.
+- The API's backends are `wcd_api`.
+- `wcd-api` can't read the repository's `.env`.
+- Sync resumed from its committed position under systemd.
+
+**Open.** The rest of `docs/deployment.md` §11 on this host.
