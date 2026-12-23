@@ -19,6 +19,6 @@ ALTER ROLE wcd_api SET statement_timeout = '60s';
 ALTER ROLE wcd_api SET idle_in_transaction_session_timeout = '60s';
 ALTER ROLE wcd_api SET default_transaction_read_only = on;
 
--- scripts/serving/replica.sh pauses replay around a refresh and reads replication progress
-GRANT EXECUTE ON FUNCTION pg_wal_replay_pause(), pg_wal_replay_resume() TO wcd_pipeline;
+-- scripts/serving/replica.sh reads replication progress; it also pauses and resumes replay,
+-- which 0004 grants in the WCD database (function privileges are per database)
 GRANT pg_monitor TO wcd_pipeline;
