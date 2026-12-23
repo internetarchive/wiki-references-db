@@ -1,0 +1,58 @@
+# Reverse proxy for wcd-api with Caddy (docs/deployment.md): the same limits as
+# nginx-wcd.conf. TLS is Caddy's automatic HTTPS. Rate limits need the third-party module
+# github.com/mholt/caddy-ratelimit, which the stock binary lacks:
+#   sudo caddy add-package github.com/mholt/caddy-ratelimit   # then: caddy list-modules | grep rate_limit
+# (a distribution package upgrade replaces the binary and drops the module: hold the package,
+# or build with xcaddy).
+#
+# The API's own limits are per request (30 s time limit, capped citation detail,
+# offset <= 100,000; plan §§43, 50); how many requests a client may send is decided here.
+
+{
+	# the module's directive has no standard place in the handler order
+	order rate_limit before basic_auth
+}
+
+citations.example.org {
+	# the API takes no request bodies and changes nothing
+	request_body {
+		max_size 16KB
+	}
+	@not_read not method GET HEAD OPTIONS
+	respond @not_read 405
+
+	# Per client, sliding windows. Every request counts toward "api" (about 10/s, bursts
+	# up to 50); the routes that read the most per request also count toward "heavy"
+	# (about 1/s, bursts up to 10). Over either one, the answer is 429 with Retry-After.
+	# {client_ip} is the peer's address, or the forwarded one when global trusted_proxies
+	# names a load balancer in front of Caddy.
+	rate_limit {
+		zone wcd_heavy {
+			match {
+				path_regexp ^/api/v[12]/(citations?/|templates/report|template/)
+			}
+			key {client_ip}
+			events 10
+			window 10s
+		}
+		zone wcd_api {
+			key {client_ip}
+			events 50
+			window 5s
+		}
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+	}
+
+	reverse_proxy 10.0.2.29:8000 {
+		# wcd-api's private address (API_HOST)
+		transport http {
+			dial_timeout 5s
+			# above the API's 30 s time limit, so the API's 503 reaches the client
+			response_header_timeout 40s
+		}
+	}
+}
