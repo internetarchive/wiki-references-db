@@ -1542,3 +1542,13 @@ A hidden contributor is now handled as hidden text is: retained and restricted.
 - Whether to claim `wiki-citation-normalizer` (and `wiki-references-extractor`) on PyPI is for the repo owners to decide.
 - mwrev and mwdump on crates.io still declare zstd 0.13 in their published versions (0.13.6 is patched); a release is up to the maintainers.
 - The serving host's RevisionChest binary should be rebuilt once #27 is merged.
+
+## 52. Replay control granted in the WCD database (2026-12-23)
+
+**What landed.** `deploy/migrations/0004_replay_control.sql` grants `EXECUTE` on `pg_wal_replay_pause()` and `pg_wal_replay_resume()` to `wcd_pipeline` in the WCD database. `0001` no longer grants them.
+
+**Why.** Before the first refresh to run as `wcd-pipeline`, a check found that `wcd_pipeline` could not pause replay on the replica's `wcd` database (`has_function_privilege` false on both servers). The weekly refresh's `--before` hook (`replica.sh pause`) would have failed, so the refresh would have stopped before its first write, every week. `0001` did grant the functions, but `apply.sh` runs each migration connected to `postgres`, and function privileges live in `pg_proc`, which is per database. The runbook already said the grant belongs "in the WCD database"; the migration hadn't followed it. The old refresh ran as a superuser, so the gap never showed.
+
+**Verification.** On a scratch primary (PG 17) with a streaming standby, all four migrations were applied twice. On the standby, `wcd_pipeline` paused and resumed replay in `wcd` and was refused in `postgres`; `wcd_api` was refused in `wcd`.
+
+**Open.** Applying it on the serving host (`deploy/migrations/apply.sh`, by an operator) before 2026-12-26 22:00 UTC.
