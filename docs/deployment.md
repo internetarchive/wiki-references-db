@@ -312,9 +312,11 @@ sudo systemctl enable --now wcd-api wcd-refresh.timer
   Keep one SSH session open, and log in again in a second before closing it.
 - **Bind address.** `wcd-api` binds to the private address (`API_HOST`), never `0.0.0.0` on
   a host with a public interface.
-- **Reverse proxy.** `deploy/production/nginx-wcd.conf` gives TLS, read-only methods, a
-  40 s upstream timeout over the API's 30 s, and per-client rate limits, stricter on
-  citation and template routes. Caddy needs the `caddy-ratelimit` module for the same.
+- **Reverse proxy.** `deploy/production/nginx-wcd.conf` (nginx) and
+  `deploy/production/Caddyfile-wcd` (Caddy) give TLS, read-only methods, a 40 s upstream
+  timeout over the API's 30 s, and per-client rate limits, stricter on citation and template
+  routes. Caddy needs the third-party `caddy-ratelimit` module (the Caddyfile says how to add
+  it) and has no per-client connection limit like nginx's `limit_conn`.
 
 ## 8. Checking it
 
