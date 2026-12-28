@@ -1201,7 +1201,7 @@ checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
 [[package]]
 name = "scatter-keyed"
 version = "0.1.1"
-source = "git+https://github.com/scatterbase/triplespace?branch=main#3c65fa8e4fad4ff1fc2f305c28283666df5e0b93"
+source = "git+https://github.com/scatterbase/triplespace?branch=main#db8c000de2b28b7029ad8e9a7aa6b63030520528"
 dependencies = [
  "getrandom",
  "oxrdf",
@@ -1216,7 +1216,7 @@ dependencies = [
 [[package]]
 name = "scatter-normalize"
 version = "0.1.1"
-source = "git+https://github.com/scatterbase/triplespace?branch=main#3c65fa8e4fad4ff1fc2f305c28283666df5e0b93"
+source = "git+https://github.com/scatterbase/triplespace?branch=main#db8c000de2b28b7029ad8e9a7aa6b63030520528"
 dependencies = [
  "icu_casemap",
  "idna",
@@ -1231,7 +1231,7 @@ dependencies = [
 [[package]]
 name = "scatter-providers"
 version = "0.2.1"
-source = "git+https://github.com/scatterbase/triplespace?branch=main#3c65fa8e4fad4ff1fc2f305c28283666df5e0b93"
+source = "git+https://github.com/scatterbase/triplespace?branch=main#db8c000de2b28b7029ad8e9a7aa6b63030520528"
 dependencies = [
  "getrandom",
  "oxrdf",
@@ -1243,7 +1243,7 @@ dependencies = [
 [[package]]
 name = "scatter-wikibase-changeset"
 version = "0.1.0"
-source = "git+https://github.com/scatterbase/triplespace?branch=main#3c65fa8e4fad4ff1fc2f305c28283666df5e0b93"
+source = "git+https://github.com/scatterbase/triplespace?branch=main#db8c000de2b28b7029ad8e9a7aa6b63030520528"
 dependencies = [
  "indexmap",
  "scatter-keyed",
@@ -1260,7 +1260,7 @@ dependencies = [
 [[package]]
 name = "scatter-wikibase-fusion"
 version = "0.2.1"
-source = "git+https://github.com/scatterbase/triplespace?branch=main#3c65fa8e4fad4ff1fc2f305c28283666df5e0b93"
+source = "git+https://github.com/scatterbase/triplespace?branch=main#db8c000de2b28b7029ad8e9a7aa6b63030520528"
 dependencies = [
  "scatter-keyed",
  "scatter-normalize",
@@ -1277,7 +1277,7 @@ dependencies = [
 [[package]]
 name = "scatter-wikibase-ids"
 version = "0.2.1"
-source = "git+https://github.com/scatterbase/triplespace?branch=main#3c65fa8e4fad4ff1fc2f305c28283666df5e0b93"
+source = "git+https://github.com/scatterbase/triplespace?branch=main#db8c000de2b28b7029ad8e9a7aa6b63030520528"
 dependencies = [
  "scatter-keyed",
  "scatter-providers",
@@ -1287,7 +1287,7 @@ dependencies = [
 [[package]]
 name = "scatter-wikibase-model"
 version = "0.1.2"
-source = "git+https://github.com/scatterbase/triplespace?branch=main#3c65fa8e4fad4ff1fc2f305c28283666df5e0b93"
+source = "git+https://github.com/scatterbase/triplespace?branch=main#db8c000de2b28b7029ad8e9a7aa6b63030520528"
 dependencies = [
  "indexmap",
  "md-5",
