@@ -44,7 +44,7 @@ from sqlalchemy.pool import NullPool
 from wcd_schema import parquet as layout
 from wcd_schema.postgres import STAGE_TABLES, Domain, LogEvent, RevisionBundle
 
-from .config import database_url, load_dotenv  # noqa: F401
+from .config import database_url, load_dotenv, set_spill_directory  # noqa: F401
 
 BATCH = 100_000
 NULL = "\\N"   # COPY text-format NULL
@@ -69,8 +69,7 @@ def _duckdb(temp_dir: str | None = None) -> duckdb.DuckDBPyConnection:
     con = duckdb.connect()
     if check_memory_limit(MEMORY_LIMIT):
         con.execute(f"SET memory_limit = '{MEMORY_LIMIT.strip()}'")
-    if temp_dir:
-        con.execute(f"SET temp_directory = '{temp_dir}'")
+    set_spill_directory(con, temp_dir)
     return con
 
 

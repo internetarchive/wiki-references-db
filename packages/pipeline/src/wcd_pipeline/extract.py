@@ -40,7 +40,7 @@ from wcd_schema.staging import MAX_ROWS_PER_FILE, ROW_GROUP_SIZE, SCHEMAS
 from wcd_semantic.signals import extract_flags
 
 from . import tier
-from .config import load_dotenv  # noqa: F401  (loads .env on import)
+from .config import load_dotenv, set_spill_directory  # noqa: F401  (load_dotenv: loads .env on import)
 
 
 def log(msg: str) -> None:
@@ -240,6 +240,7 @@ class TierOutputs:
         for w in (self.history, self.reuses, self.signals):
             w.close()
         con = duckdb.connect()
+        set_spill_directory(con)
         counts = {
             "citation_history": tier.repartition(con, self.history.glob, self.parquet_base, "citation_history",
                                                  self.domain, self.stem),

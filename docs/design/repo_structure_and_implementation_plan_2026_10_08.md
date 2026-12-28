@@ -1552,3 +1552,20 @@ A hidden contributor is now handled as hidden text is: retained and restricted.
 **Verification.** On a scratch primary (PG 17) with a streaming standby, all four migrations were applied twice. On the standby, `wcd_pipeline` paused and resumed replay in `wcd` and was refused in `postgres`; `wcd_api` was refused in `wcd`.
 
 **Open.** Applying it on the serving host (`deploy/migrations/apply.sh`, by an operator) before 2026-12-26 22:00 UTC.
+
+## 53. DuckDB spills where a sandboxed service can write (2026-12-27)
+
+**What.** The first refresh run by the sandboxed `wcd-refresh` unit (§47; refresh `20261226T2200Z`) passed stage0-load and extract and then failed in dedup after 23 s: `IO Error: Failed to create directory ".tmp": Read-only file system`. A DuckDB connection given no spill directory spills to `.tmp` in the working directory. The unit runs from `/srv/wcd/app`, which it can't write. Under the old layout the working directory was the writable checkout, so this never showed. `dedup` read only `DEDUP_TEMP_DIR`, and `pipeline.env` sets `DUCKDB_TEMP_DIRECTORY`, which only `duckdb_connect` (Stages 4.6–8, gates) read.
+
+- `wcd_pipeline.config.set_spill_directory(con, temp_dir=None)`: the given directory, else a new directory of the connection's own under `DUCKDB_TEMP_DIRECTORY` (removed at exit), else DuckDB's default. `duckdb_connect` uses it.
+- Every bare `duckdb.connect()` in the stages calls it: `dedup` (when `--temp-dir`/`DEDUP_TEMP_DIR` is unset), `extract`'s repartition, `pages`, `load` (Parquet batches, the COPY path, the per-row-group units and `_duck`) and Stage 0's `_duckdb`. Where a stage already passes a directory of its own, nothing changes. `dedup`'s key partitions still go to `--temp-dir` or the deduped directory.
+
+**Verification.**
+- `test_config.py`: from a read-only working directory, a sort that must spill fails with the refresh's error on a bare connection and succeeds once `set_spill_directory` points it at `DUCKDB_TEMP_DIRECTORY`; an explicit directory wins; and a source check that every bare `duckdb.connect(` in `wcd_pipeline` is followed by `set_spill_directory`. The three fail on the code before the change.
+- Full suite with the Postgres tier: 584 passed, 2 skipped.
+
+**Decisions taken without asking.**
+- Fixed in code for every stage rather than adding `DEDUP_TEMP_DIR` to `pipeline.env`, because `load` and `extract` have bare connections too, and the next step to spill would have failed the same way.
+
+**Open.**
+- Deploying to `/srv/wcd/app`, then re-running the refresh. Finished steps are skipped, so it resumes at dedup.
