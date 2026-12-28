@@ -72,6 +72,32 @@ def staging_dir(default: str = "./staging") -> str:
     return os.getenv("STAGING_DIR", default)
 
 
+def set_spill_directory(con, temp_dir: str | None = None) -> None:
+    """Point a DuckDB connection's spill at ``temp_dir``, else at a new directory of its
+    own under ``DUCKDB_TEMP_DIRECTORY``; with neither, leave DuckDB's default.
+
+    That default is ``.tmp`` in the working directory, which a sandboxed service can't
+    write: ``wcd-refresh`` runs from the read-only ``/srv/wcd/app``
+    (docs/deployment.md), and its first refresh failed there in dedup.
+
+    One directory per connection: DuckDB names its spill files the same in every
+    connection (duckdb_temp_storage_DEFAULT-0.tmp), and Stage 6's workers sharing one
+    directory overwrote each other's (an IO error on enwiki, or worse, a silently wrong
+    read). DuckDB removes its files on close; the directory is removed at exit."""
+    if not temp_dir:
+        base = os.getenv("DUCKDB_TEMP_DIRECTORY")
+        if not base:
+            return
+        import atexit
+        import shutil
+        import tempfile
+
+        os.makedirs(base, exist_ok=True)
+        temp_dir = tempfile.mkdtemp(prefix=f"p{os.getpid()}-", dir=base)
+        atexit.register(shutil.rmtree, temp_dir, True)
+    con.execute(f"SET temp_directory = '{temp_dir}'")
+
+
 def duckdb_connect(*args, **kwargs):
     """``duckdb.connect`` with the limits from the environment: ``DUCKDB_MEMORY_LIMIT``
     (e.g. ``6GB``) and ``DUCKDB_THREADS``, both per connection, so per worker process
@@ -85,16 +111,7 @@ def duckdb_connect(*args, **kwargs):
     mem = os.getenv("DUCKDB_MEMORY_LIMIT")
     if mem:
         con.execute(f"SET memory_limit = '{mem}'")
-    tmp = os.getenv("DUCKDB_TEMP_DIRECTORY")
-    if tmp:
-        # one directory per connection: DuckDB names its spill files the same in every
-        # process (duckdb_temp_storage_DEFAULT-0.tmp), and Stage 6's workers sharing
-        # one directory overwrote each other's (an IO error on enwiki, or worse, a
-        # silently wrong read). DuckDB removes its files on close; the directory stays.
-        import tempfile
-
-        os.makedirs(tmp, exist_ok=True)
-        con.execute(f"SET temp_directory = '{tempfile.mkdtemp(prefix=f'p{os.getpid()}-', dir=tmp)}'")
+    set_spill_directory(con)
     # DUCKDB_THREADS: per connection, so per worker in a --jobs pool. On enwiki, Stage 6
     # materialising a bucket with all 28 threads under an 8 GB limit ran out of memory,
     # and DuckDB 1.5.6 segfaulted in .df() instead of raising; 1–4 threads did not.

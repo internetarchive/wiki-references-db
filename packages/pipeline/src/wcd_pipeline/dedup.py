@@ -41,7 +41,7 @@ import sys
 import time
 
 import duckdb
-from .config import load_dotenv  # noqa: F401  (loads .env on import)
+from .config import load_dotenv, set_spill_directory  # noqa: F401  (load_dotenv: loads .env on import)
 
 
 
@@ -455,7 +455,7 @@ def main(argv=None):
                         help='DuckDB memory limit (default: DEDUP_MEMORY_LIMIT or 8GB)')
     parser.add_argument('--temp-dir',
                         default=os.environ.get('DEDUP_TEMP_DIR'),
-                        help='DuckDB temp/spill directory (default: auto)')
+                        help='DuckDB temp/spill directory (default: DEDUP_TEMP_DIR, else one under DUCKDB_TEMP_DIRECTORY, else DuckDB\'s .tmp)')
     parser.add_argument('--threads', type=int,
                         default=int(os.environ['DEDUP_THREADS']) if os.environ.get('DEDUP_THREADS') else None,
                         help='DuckDB execution threads (default: DEDUP_THREADS or DuckDB default)')
@@ -488,8 +488,7 @@ def main(argv=None):
 
     con = duckdb.connect()
     con.execute(f"SET memory_limit = '{args.memory_limit}'")
-    if args.temp_dir:
-        con.execute(f"SET temp_directory = '{args.temp_dir}'")
+    set_spill_directory(con, args.temp_dir)
     if args.threads is not None:
         con.execute(f"SET threads = {args.threads}")
     con.execute(f"SET preserve_insertion_order = {'true' if args.preserve_insertion_order else 'false'}")
@@ -499,7 +498,7 @@ def main(argv=None):
     log(
         'DuckDB settings: '
         f"memory_limit={args.memory_limit}, "
-        f"temp_directory={args.temp_dir or 'auto'}, "
+        f"temp_directory={args.temp_dir or os.environ.get('DUCKDB_TEMP_DIRECTORY') or 'auto'}, "
         f"threads={args.threads if args.threads is not None else 'duckdb-default'}, "
         f"preserve_insertion_order={'true' if args.preserve_insertion_order else 'false'}, "
         f"max_temp_directory_size={args.max_temp_dir_size or 'duckdb-default'}"

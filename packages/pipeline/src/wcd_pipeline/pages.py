@@ -30,6 +30,8 @@ import pyarrow.parquet as pq
 
 from wcd_schema import parquet as layout
 
+from .config import set_spill_directory
+
 
 def read_page_set(paths: str | os.PathLike | list) -> list[int]:
     """The distinct page ids in ``paths`` (a Parquet file or a directory of them, or a list
@@ -38,6 +40,7 @@ def read_page_set(paths: str | os.PathLike | list) -> list[int]:
         paths = [paths]
     srcs = [str(Path(p) / "*.parquet") if Path(p).is_dir() else str(p) for p in paths]
     con = duckdb.connect()
+    set_spill_directory(con)
     try:
         rows = con.execute(f"SELECT DISTINCT CAST(page_id AS BIGINT) FROM read_parquet(?, union_by_name = true) "
                            "WHERE page_id IS NOT NULL ORDER BY 1", [srcs]).fetchall()

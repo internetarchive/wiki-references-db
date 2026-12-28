@@ -46,7 +46,7 @@ from wcd_schema import parquet as layout
 from wcd_schema.ids import PAGE_BUCKETS, template_search_bucket_sql
 
 from . import fkeys
-from .config import database_url
+from .config import database_url, set_spill_directory
 
 def make_session():
     """A session on the configured database (connection details are read when
@@ -100,6 +100,7 @@ def read_parquet_batches(filepath, batch_size=BATCH_SIZE):
     if not filepath or not os.path.exists(filepath):
         return
     con = duckdb.connect()
+    set_spill_directory(con)
     result = con.execute(f"SELECT * FROM '{filepath}'")
     columns = [desc[0] for desc in result.description]
     while True:
@@ -176,6 +177,7 @@ def copy_parquet_in_chunks(session, source_sql, temp_table, temp_ddl, columns, i
     dbapi = session.connection().connection.dbapi_connection
     cur = dbapi.cursor()
     con = duckdb.connect()
+    set_spill_directory(con)
     staged = written = 0
     try:
         for name, table in (duck_tables or {}).items():
@@ -296,6 +298,7 @@ def _run_units(engine, filepath, source_sql, temp_table, temp_ddl, columns, inse
     def unit(i):
         table = pq.ParquetFile(filepath).read_row_group(i)
         con = duckdb.connect()
+        set_spill_directory(con)
         try:
             con.register('src', table)
             result = con.execute(source_sql)
@@ -661,8 +664,7 @@ def _duck(temp_dir=None):
     mem = os.environ.get('LOAD_MEMORY_LIMIT')
     if mem:
         con.execute(f"SET memory_limit = '{mem}'")
-    if temp_dir:
-        con.execute(f"SET temp_directory = '{temp_dir}'")
+    set_spill_directory(con, temp_dir)
     con.execute("SET preserve_insertion_order = false")
     try:
         con.execute(f"SET partitioned_write_max_open_files = {PAGE_BUCKETS * 4}")
