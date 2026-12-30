@@ -12,6 +12,7 @@ from wcd_pipeline import refresh
 
 D = "en.wikipedia.org"
 T0, T1 = "2026-11-22T22:12:21Z", "2026-11-29T21:22:45Z"
+COMMIT = 9
 
 
 def _sync(tmp_path):
@@ -28,8 +29,11 @@ def _sync(tmp_path):
     (rc / "position.json").write_text(json.dumps(pos))
     prev = {"version": 1, "time": T0, "bundles": {"2026-11-21.mwrev.zst": [50, 500], "2026-11-22.mwrev.zst": [80, 800]}}
     t0, t1 = refresh._ts(T0), refresh._ts(T1)
+    # position.json is written COMMIT s after its time (the newest Recent Changes timestamp,
+    # wiki time); the last cycle's metadata file is finished in between
+    os.utime(rc / "position.json", (t1 + COMMIT, t1 + COMMIT))
     for name, m in [("at-previous-cut", t0), ("same-second", t0 + 0.5), ("first", t0 + 300), ("last", t1),
-                    ("after-cut", t1 + 300)]:
+                    ("last-cycle", t1 + COMMIT - 2), ("after-cut", t1 + 300)]:
         f = meta / f"{name}.parquet"
         f.write_bytes(b"x")
         os.utime(f, (m, m))
@@ -44,9 +48,30 @@ def test_cut_takes_what_was_committed_since_the_previous_cut(tmp_path):
     assert (out / "bundles" / D / "2026-11-22.mwrev.zst").read_bytes() == b"b" * 120
     assert (out / "bundles" / D / "2026-11-23.mwrev.zst").read_bytes() == b"c" * 30
     assert not (out / "bundles" / D / "2026-11-21.mwrev.zst").exists()
-    assert s["meta"] == ["first.parquet", "last.parquet"]
-    assert sorted(p.name for p in (out / "meta").iterdir()) == ["first.parquet", "last.parquet"]
-    assert json.loads((out / "position.json").read_text())["time"] == T1
+    # last-cycle was finished after the position's time but before position.json was
+    # written: its bundle bytes are in this cut, so its metadata is too (the 2026-12-26
+    # refresh left it out and failed gate 7d)
+    assert s["meta"] == ["first.parquet", "last-cycle.parquet", "last.parquet"]
+    assert sorted(p.name for p in (out / "meta").iterdir()) == ["first.parquet", "last-cycle.parquet", "last.parquet"]
+    snap = json.loads((out / "position.json").read_text())
+    assert snap["time"] == T1 and snap["cut_committed_at"] == refresh._ts(T1) + COMMIT
+
+
+def test_the_next_cut_starts_where_this_one_was_committed(tmp_path):
+    rc, meta, prev = _sync(tmp_path)
+    refresh.cut(rc, meta, prev, tmp_path / "snap1", D)
+    prev2 = json.loads((tmp_path / "snap1" / "position.json").read_text())
+    t1 = refresh._ts(T1)
+    for name, m in [("next", t1 + 600)]:
+        f = meta / f"{name}.parquet"
+        f.write_bytes(b"x")
+        os.utime(f, (m, m))
+    pos = json.loads((rc / "position.json").read_text())
+    pos["time"] = "2026-12-06T21:00:00Z"
+    (rc / "position.json").write_text(json.dumps(pos))
+    s = refresh.cut(rc, meta, prev2, tmp_path / "snap2", D)
+    # last-cycle went with the first cut; after-cut and next were finished since
+    assert s["meta"] == ["after-cut.parquet", "next.parquet"]
 
 
 def test_cut_refuses_a_shrunk_bundle(tmp_path):

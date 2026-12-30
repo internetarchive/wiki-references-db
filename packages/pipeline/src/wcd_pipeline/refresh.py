@@ -11,7 +11,10 @@
    records (a cycle still appending is left out), and the metadata files finished
    since the previous cut. A cycle's metadata file is finished before its position
    is committed, so the files with ``mtime`` in (previous cut, this cut] are
-   exactly this snapshot's. Bundles are whole files: the revisions of the first
+   exactly this snapshot's, where a cut's time is when ``position.json`` was last
+   written (``cut_committed_at`` in the snapshot's copy). It isn't the position's
+   ``time``: that is the newest Recent Changes timestamp, wiki time, and the last
+   cycle's file is finished seconds after it (plan §54). Bundles are whole files: the revisions of the first
    day that were in the previous snapshot are extracted again, and ``dedup
    --previous`` drops them.
 2. **Steps.** The runbook's "Incremental updates" sequence (``init-db`` through
@@ -60,7 +63,10 @@ def cut(sync_dir: Path, sync_meta: Path, prev_position: dict, out: Path, domain:
     """Write the snapshot of ``sync_dir`` (the directory holding ``position.json``
     and the bundles) newer than ``prev_position`` to ``out``; return a summary.
     ``bundles`` is empty when nothing was committed since."""
-    pos = json.loads((sync_dir / "position.json").read_text())
+    # the file and its mtime from one open: sync rewrites it atomically, by rename
+    with open(sync_dir / "position.json", "rb") as fp:
+        committed_at = os.fstat(fp.fileno()).st_mtime
+        pos = json.loads(fp.read())
     t_new, t_old = _ts(pos["time"]), _ts(prev_position["time"])
     if t_new < t_old:
         raise ValueError(f"sync position {pos['time']} is older than the previous cut {prev_position['time']}")
@@ -88,14 +94,21 @@ def cut(sync_dir: Path, sync_meta: Path, prev_position: dict, out: Path, domain:
                 left -= len(chunk)
         bundles.append(name)
     pending = pos.get("pending_parquet")
+    # A metadata file belongs to the cut whose position.json was written after it was
+    # finished. A previous position from before cut_committed_at was recorded takes the
+    # old bound, its wiki time + 1 s, which is earlier than its write: files between the
+    # two are taken again, and stage0-load --append skips what it already has.
+    lo = prev_position.get("cut_committed_at", t_old + 1)
     meta = []
     for f in sorted(sync_meta.glob("*.parquet")):
         m = f.stat().st_mtime
-        if t_old + 1 < m <= t_new + 1 and str(f) != pending and f.name != Path(pending or "").name:
+        if lo < m <= committed_at and str(f) != pending and f.name != Path(pending or "").name:
             shutil.copy2(f, mdir / f.name)
             meta.append(f.name)
+    pos["cut_committed_at"] = committed_at
     (out / "position.json").write_text(json.dumps(pos))
-    summary = {"from": prev_position["time"], "to": pos["time"], "bundles": bundles, "meta": meta}
+    summary = {"from": prev_position["time"], "to": pos["time"], "committed_at": committed_at,
+               "bundles": bundles, "meta": meta}
     (out / "cut.json").write_text(json.dumps(summary, indent=1))
     return summary
 
