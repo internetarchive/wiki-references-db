@@ -511,7 +511,9 @@ uv run wcd refresh --domain D --sync-dir $SYNC/recentchanges --sync-meta $SYNC/m
 * **Cut.** Each bundle that grew is copied up to the compressed length in the
   sync's `position.json` (a cycle still appending is left out), with the
   metadata files finished since the previous cut. Do not cut by the `.len`
-  sidecars: they hold decompressed lengths.
+  sidecars: they hold decompressed lengths. "Since" is measured by when the
+  sync last wrote `position.json` (`cut_committed_at` in the snapshot's copy),
+  not by the position's `time`, which is wiki time (plan §54).
 * **Resume.** A failed step stops the refresh; running the same command again
   resumes there (`refreshes/<id>/state/steps/`). A failed publish is retried
   alone.

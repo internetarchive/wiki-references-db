@@ -1569,3 +1569,29 @@ A hidden contributor is now handled as hidden text is: retained and restricted.
 
 **Open.**
 - Deploying to `/srv/wcd/app`, then re-running the refresh. Finished steps are skipped, so it resumes at dedup.
+
+## 54. The refresh cut takes the last cycle's metadata (2026-12-30)
+
+**What.** The resumed refresh `20261226T2200Z` (§53) failed the Stage 7 gate: "7d: 2 resolved page(s) have no page_source_summary row". All the resolved citations of both pages (66215819, 76465506) came from one revision each, and neither revision was in `revisions`.
+
+The cut took the sync's metadata files with `mtime` up to the position's `time` + 1 s. RevisionChest's position `time` is the newest Recent Changes timestamp it has seen, which is wiki time. The position is written later, when the cycle commits. The last cycle before the cut (`revisionchest-20261226T215735.parquet`: 426 revisions on 380 pages, 5 log events) finished its metadata file at 21:57:41, against a position time of 21:57:32. Its bundle bytes were in the snapshot, ending exactly at the committed length, but its metadata was not. Extraction found the revisions' citations, and stage0-load never loaded the revisions.
+
+Every refresh has done this. The next cut took the left-out file, so the data caught up a week late. This was the first time a page had resolved citations only in that cycle, so it was the first time a gate saw it.
+
+- `refresh.cut` reads `position.json` and its `mtime` from one open, and takes the metadata files with `mtime` in (previous cut's `cut_committed_at`, this one's]. A previous position without the field (every one before this change) keeps the old bound, its time + 1 s. The files between the two bounds are taken again, and `stage0-load --append` skips revisions it already has: in Postgres by `ON CONFLICT DO NOTHING`, in Parquet one row per revision id.
+- The snapshot's `position.json` and `cut.json` record `cut_committed_at` / `committed_at`.
+
+**Repair of `20261226T2200Z`** (with the owner's approval):
+- The left-out file was copied into the run's `snapshot/meta`, which records it and puts its pages in materialize's page set. It was loaded with `wcd stage0-load --append`: 426 revisions, all new, and 5 log events; Stage 0 gate passed.
+- `wcd ref-name-links --pages-from` that file: 382 pages, 50,345 links; Stage 5 gate passed. The refresh had run ref-name-links before the revisions were there, and its step was marked done.
+- Then the refresh was restarted, which re-runs materialize from the start. `REPAIR.txt` in the run directory says the same.
+
+**Verification.**
+- `test_refresh_driver.py`: the fixture's `position.json` is written 9 s after its time, and a metadata file finished in between is taken by that cut. The next cut starts at the recorded `cut_committed_at`. Both tests fail on the old code.
+- Full suite with the Postgres tier: 585 passed, 2 skipped.
+
+**Decisions taken without asking.**
+- The bound comes from the position file's `mtime`, not a new field written by RevisionChest, so the fix needs no RevisionChest release and works with the sync binary as deployed.
+
+**Open.**
+- The 2027-01-02 cut is the first with the fix. Its previous position (this run's) has no `cut_committed_at`, so it takes `revisionchest-20261226T215735.parquet` again; loading it again is a no-op.
